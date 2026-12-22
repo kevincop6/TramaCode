@@ -2,24 +2,73 @@
 declare(strict_types=1);
 require_once __DIR__ . '/config/db.php';
 
+if (
+    $_SERVER['REQUEST_METHOD'] === 'POST' &&
+    filter_input(INPUT_POST, 'accion', FILTER_UNSAFE_RAW) === 'guardar_nombre'
+) {
+    $csrf = filter_input(INPUT_POST, 'csrf_token', FILTER_UNSAFE_RAW);
+    if (!is_string($csrf) || !hash_equals($_SESSION['tramacode_csrf'], $csrf)) {
+        http_response_code(403);
+        exit('Token de seguridad inválido.');
+    }
+
+    $nombre = filter_input(INPUT_POST, 'nombre', FILTER_UNSAFE_RAW);
+    $nombre = is_string($nombre) ? trim($nombre) : '';
+    if ($nombre === '' || !preg_match('/\A[^\x00-\x1F\x7F]{1,80}\z/u', $nombre)) {
+        $_SESSION['tramacode_flash'] = [
+            'type' => 'error',
+            'message' => 'Escribe un nombre de hasta 80 caracteres para tu respaldo.',
+        ];
+        header('Location: index.php');
+        exit;
+    }
+
+    try {
+        $pdo = db_connection();
+        $studentId = current_student_id($pdo);
+        $updateName = $pdo->prepare('UPDATE usuarios SET nombre = :nombre WHERE id = :id');
+        $updateName->execute(['nombre' => $nombre, 'id' => $studentId]);
+        $_SESSION['tramacode_flash'] = [
+            'type' => 'success',
+            'message' => 'Nombre guardado para tus respaldos.',
+        ];
+        header('Location: index.php');
+        exit;
+    } catch (PDOException $exception) {
+        error_log('TramaCode index.php nombre: ' . $exception->getMessage());
+        render_database_setup_error();
+    }
+}
+
+$flash = $_SESSION['tramacode_flash'] ?? null;
+unset($_SESSION['tramacode_flash']);
+
 try {
     $pdo = db_connection();
+    $studentId = current_student_id($pdo);
     $statement = $pdo->prepare(
         'SELECT r.id, r.titulo, r.descripcion, r.dificultad, r.objetivos,
-                p.estado, p.puntuacion
+                p.estado, p.puntuacion, p.progreso_porcentaje
          FROM retos r
-         LEFT JOIN usuarios u ON u.session_key = :session_key
-         LEFT JOIN progreso_proyectos p ON p.reto_id = r.id AND p.usuario_id = u.id
+         LEFT JOIN progreso_proyectos p ON p.reto_id = r.id AND p.usuario_id = :usuario_id
          ORDER BY r.orden'
     );
-    $statement->execute(['session_key' => $_SESSION['tramacode_session_key']]);
+    $statement->execute(['usuario_id' => $studentId]);
     $retos = $statement->fetchAll();
+    $nameQuery = $pdo->prepare('SELECT nombre FROM usuarios WHERE id = :id');
+    $nameQuery->execute(['id' => $studentId]);
+    $nombreEstudiante = (string) ($nameQuery->fetchColumn() ?: 'Estudiante');
 } catch (PDOException $exception) {
     error_log('TramaCode index.php: ' . $exception->getMessage());
     render_database_setup_error();
 }
 $completados = count(array_filter($retos, static fn(array $reto): bool => $reto['estado'] === 'completado'));
-$progreso = count($retos) > 0 ? (int) round($completados * 100 / count($retos)) : 0;
+$progreso = count($retos) > 0
+    ? (int) round(array_sum(array_map(
+        static fn(array $reto): int => (int) ($reto['progreso_porcentaje'] ?? 0),
+        $retos
+    )) / count($retos))
+    : 0;
 $iconos = ['⌨️', '🪙', '🧩', '⚡', '🚀'];
 ?>
 <!doctype html>
@@ -28,6 +77,7 @@ $iconos = ['⌨️', '🪙', '🧩', '⚡', '🚀'];
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f7ff">
+  <meta name="csrf-token" content="<?= escape_html($_SESSION['tramacode_csrf']) ?>">
   <title>TramaCode — aprende creando juegos</title>
   <link rel="stylesheet" href="assets/css/style.css">
 </head>
@@ -77,13 +127,84 @@ $iconos = ['⌨️', '🪙', '🧩', '⚡', '🚀'];
             <p class="challenge-description"><?= escape_html($reto['descripcion']) ?></p>
             <div class="challenge-card-bottom">
               <span class="challenge-status"><span class="status-dot status-<?= $estado === 'completado' ? 'done' : ($estado ? 'active' : 'new') ?>"></span><?= escape_html($statusText) ?></span>
+              <span class="challenge-percent"><?= (int) ($reto['progreso_porcentaje'] ?? 0) ?>%</span>
               <a class="challenge-link" href="editor.php?reto=<?= $id ?>" aria-label="Abrir reto <?= $id ?>: <?= escape_html($reto['titulo']) ?>">Abrir <span aria-hidden="true">→</span></a>
             </div>
           </article>
         <?php endforeach; ?>
       </div>
     </section>
+
+    <section class="backup-section" aria-labelledby="backup-title">
+      <div class="backup-copy">
+        <p class="eyebrow">RESPALDO Y ENTREGA DE AVANCE</p>
+        <h2 id="backup-title">Lleva tu aprendizaje contigo</h2>
+        <p>Exporta tus cinco retos en un archivo JSON o importa una entrega para revisar su progreso.</p>
+      </div>
+      <form class="backup-name-form" method="post" action="index.php">
+        <label for="student-name">Nombre del estudiante</label>
+        <div class="backup-inline">
+          <input id="student-name" name="nombre" type="text" maxlength="80" value="<?= escape_html($nombreEstudiante) ?>" required>
+          <input type="hidden" name="accion" value="guardar_nombre">
+          <input type="hidden" name="csrf_token" value="<?= escape_html($_SESSION['tramacode_csrf']) ?>">
+          <button class="button button-quiet" type="submit">Guardar nombre</button>
+        </div>
+      </form>
+      <div class="backup-actions">
+        <a class="button button-primary" href="api/exportar.php"><span aria-hidden="true">↓</span> Exportar avance (.json)</a>
+        <form id="backup-import-form" action="api/importar.php" method="post" enctype="multipart/form-data">
+          <input type="hidden" name="csrf_token" value="<?= escape_html($_SESSION['tramacode_csrf']) ?>">
+          <label class="backup-file-label" for="backup-file">Archivo del estudiante</label>
+          <div class="backup-inline">
+            <input id="backup-file" name="archivo" type="file" accept=".json,application/json" required>
+            <button class="button button-quiet" type="submit">Importar avance (.json)</button>
+          </div>
+        </form>
+      </div>
+      <p id="backup-feedback" class="backup-feedback<?= is_array($flash) && ($flash['type'] ?? '') === 'error' ? ' is-error' : (is_array($flash) ? ' is-success' : '') ?>" role="status" aria-live="polite"><?= is_array($flash) ? escape_html((string) ($flash['message'] ?? '')) : '' ?></p>
+    </section>
   </main>
   <footer class="site-footer"><span>TramaCode</span><span>Hecho para aprender haciendo.</span></footer>
+  <script>
+    (() => {
+      const form = document.getElementById('backup-import-form');
+      const feedback = document.getElementById('backup-feedback');
+      const fileInput = document.getElementById('backup-file');
+      if (!form || !feedback || !fileInput) return;
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (!fileInput.files.length) {
+          feedback.textContent = 'Selecciona un archivo .json para importar.';
+          feedback.className = 'backup-feedback is-error';
+          return;
+        }
+
+        const button = form.querySelector('button[type="submit"]');
+        button.disabled = true;
+        feedback.textContent = 'Validando e importando el avance…';
+        feedback.className = 'backup-feedback';
+        try {
+          const response = await fetch(form.action, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Accept': 'application/json',
+              'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content
+            },
+            body: new FormData(form)
+          });
+          const result = await response.json();
+          if (!response.ok || !result.ok) throw new Error(result.error || 'No se pudo importar el archivo.');
+          window.location.assign('index.php');
+        } catch (error) {
+          feedback.textContent = error.message || 'No se pudo importar el archivo.';
+          feedback.className = 'backup-feedback is-error';
+        } finally {
+          button.disabled = false;
+        }
+      });
+    })();
+  </script>
 </body>
 </html>

@@ -16,8 +16,9 @@ $raw = file_get_contents('php://input');
 if ($raw === false || strlen($raw) > 262144) {
     json_response(['ok' => false, 'error' => 'La solicitud supera el límite permitido.'], 413);
 }
+$decodedInput = json_decode($raw);
 $input = json_decode($raw, true);
-if (!is_array($input) || json_last_error() !== JSON_ERROR_NONE) {
+if (!$decodedInput instanceof stdClass || !is_array($input) || json_last_error() !== JSON_ERROR_NONE) {
     json_response(['ok' => false, 'error' => 'El cuerpo debe ser un objeto JSON válido.'], 400);
 }
 
@@ -25,39 +26,85 @@ $retoId = filter_var($input['reto_id'] ?? null, FILTER_VALIDATE_INT, [
     'options' => ['min_range' => 1, 'max_range' => 5],
 ]);
 $workspace = $input['workspace'] ?? null;
-if ($retoId === false || !is_array($workspace)) {
+if ($retoId === false || !is_array($workspace) || !(($decodedInput->workspace ?? null) instanceof stdClass)) {
     json_response(['ok' => false, 'error' => 'El reto o el workspace no son válidos.'], 422);
+}
+if ($workspace === [] && get_object_vars($decodedInput->workspace) === []) {
+    $workspace = ['blocks' => ['languageVersion' => 0, 'blocks' => []]];
+}
+$requestedCompletion = ($input['completado'] ?? false) === true;
+$objectives = $input['objetivos'] ?? [];
+if (!is_array($objectives) || array_filter($objectives, static fn($value): bool => !is_bool($value)) !== []) {
+    json_response(['ok' => false, 'error' => 'El estado de los objetivos no es válido.'], 422);
 }
 
 $workspaceJson = json_encode($workspace, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-if ($workspaceJson === false || strlen($workspaceJson) > 200000 || !isset($workspace['blocks'])) {
+if (
+    $workspaceJson === false ||
+    strlen($workspaceJson) > 200000 ||
+    (!array_key_exists('blocks', $workspace) && !array_key_exists('variables', $workspace)) ||
+    (array_key_exists('blocks', $workspace) && !is_array($workspace['blocks']))
+) {
     json_response(['ok' => false, 'error' => 'La estructura del workspace no es válida.'], 422);
 }
 
 try {
     $pdo = db_connection();
-    $check = $pdo->prepare('SELECT id FROM retos WHERE id = :id');
+    $check = $pdo->prepare('SELECT id, objetivos FROM retos WHERE id = :id');
     $check->execute(['id' => $retoId]);
-    if (!$check->fetch()) {
+    $reto = $check->fetch();
+    if (!$reto) {
         json_response(['ok' => false, 'error' => 'El reto solicitado no existe.'], 404);
+    }
+    $requiredObjectives = json_decode($reto['objetivos'], true);
+    if (!is_array($requiredObjectives) || count($objectives) !== count($requiredObjectives)) {
+        json_response(['ok' => false, 'error' => 'Envía el estado de todos los objetivos antes de guardar.'], 422);
+    }
+    $percentage = (int) round(
+        count(array_filter($objectives, static fn(bool $complete): bool => $complete))
+        * 100 / max(1, count($requiredObjectives))
+    );
+    $verifiedCompletion = $requestedCompletion && !in_array(false, $objectives, true);
+    if ($requestedCompletion && !$verifiedCompletion) {
+        json_response(['ok' => false, 'error' => 'No se puede completar el reto si faltan objetivos.'], 422);
     }
     $studentId = current_student_id($pdo);
     $save = $pdo->prepare(
-        "INSERT INTO progreso_proyectos (usuario_id, reto_id, workspace)
-         VALUES (:usuario_id, :reto_id, :workspace)
-         ON DUPLICATE KEY UPDATE workspace = VALUES(workspace), actualizado_en = CURRENT_TIMESTAMP"
+        "INSERT INTO progreso_proyectos
+          (usuario_id, reto_id, workspace, estado, progreso_porcentaje, completado_en, guardado_explicito)
+         VALUES
+          (:usuario_id, :reto_id, :workspace, :estado, :progreso_porcentaje,
+           IF(:verified = 1, CURRENT_TIMESTAMP, NULL), :manual)
+         ON DUPLICATE KEY UPDATE
+          workspace = VALUES(workspace),
+          progreso_porcentaje = IF(estado = 'completado', 100, VALUES(progreso_porcentaje)),
+          estado = IF(VALUES(estado) = 'completado', 'completado', estado),
+          completado_en = IF(VALUES(estado) = 'completado', COALESCE(completado_en, CURRENT_TIMESTAMP), completado_en),
+          guardado_explicito = GREATEST(guardado_explicito, VALUES(guardado_explicito)),
+          actualizado_en = CURRENT_TIMESTAMP"
     );
     $save->execute([
         'usuario_id' => $studentId,
         'reto_id' => $retoId,
         'workspace' => $workspaceJson,
+        'estado' => $verifiedCompletion ? 'completado' : 'en_progreso',
+        'progreso_porcentaje' => $verifiedCompletion ? 100 : $percentage,
+        'verified' => $verifiedCompletion ? 1 : 0,
+        'manual' => (($input['manual'] ?? false) === true || $verifiedCompletion) ? 1 : 0,
     ]);
     $time = $pdo->prepare(
-        'SELECT DATE_FORMAT(actualizado_en, "%Y-%m-%d %H:%i:%s") FROM progreso_proyectos
+        'SELECT estado, DATE_FORMAT(actualizado_en, "%Y-%m-%d %H:%i:%s") AS actualizado_en
+         FROM progreso_proyectos
          WHERE usuario_id = :usuario_id AND reto_id = :reto_id'
     );
     $time->execute(['usuario_id' => $studentId, 'reto_id' => $retoId]);
-    json_response(['ok' => true, 'message' => 'Progreso guardado.', 'updated_at' => $time->fetchColumn()]);
+    $saved = $time->fetch();
+    json_response([
+        'ok' => true,
+        'message' => 'Progreso guardado.',
+        'updated_at' => $saved['actualizado_en'],
+        'completado' => $saved['estado'] === 'completado',
+    ]);
 } catch (PDOException $exception) {
     error_log('TramaCode guardar.php: ' . $exception->getMessage());
     json_response(['ok' => false, 'error' => 'No se pudo guardar el progreso. Verifica la conexión con la base de datos.'], 500);

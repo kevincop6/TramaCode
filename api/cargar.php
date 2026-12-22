@@ -32,11 +32,13 @@ try {
             'workspace' => null,
             'estado' => 'en_progreso',
             'completado' => false,
+            'guardado' => false,
+            'progreso_porcentaje' => 0,
         ]);
     }
 
     $query = $pdo->prepare(
-        'SELECT workspace, estado FROM progreso_proyectos
+        'SELECT workspace, estado, progreso_porcentaje, guardado_explicito FROM progreso_proyectos
          WHERE usuario_id = :usuario_id AND reto_id = :reto_id'
     );
     $query->execute(['usuario_id' => $studentId, 'reto_id' => $retoId]);
@@ -44,9 +46,13 @@ try {
     json_response([
         'ok' => true,
         'reto_id' => $retoId,
-        'workspace' => $progress ? json_decode($progress['workspace'], true) : null,
+        'workspace' => $progress && (bool) $progress['guardado_explicito']
+            ? json_decode($progress['workspace'], true)
+            : null,
         'estado' => $progress['estado'] ?? 'en_progreso',
         'completado' => ($progress['estado'] ?? '') === 'completado',
+        'guardado' => (bool) ($progress['guardado_explicito'] ?? false),
+        'progreso_porcentaje' => (int) ($progress['progreso_porcentaje'] ?? 0),
     ]);
 } catch (PDOException $exception) {
     error_log('TramaCode cargar.php: ' . $exception->getMessage());

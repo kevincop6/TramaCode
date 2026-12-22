@@ -3,12 +3,21 @@
 
   const root = document.querySelector('.editor-layout');
   if (!root) return;
+
   const challenge = JSON.parse(root.dataset.reto);
   const status = document.getElementById('save-status');
   const codeOutput = document.querySelector('#generated-code code');
+  const feedback = document.getElementById('objective-feedback');
   let workspace;
   let saveTimer;
   let restoringWorkspace = true;
+  let hasRun = false;
+  let completionSaved = false;
+  let completionSaving = false;
+  let latestChecks = challenge.objetivos.map(() => false);
+  let lastWorkspaceSnapshot = null;
+  let lastObjectiveSnapshot = null;
+  let toastTimer;
 
   function waitForBlockly() {
     if (!window.Blockly || !window.TramaGame) {
@@ -18,21 +27,47 @@
     initialize();
   }
 
-  function initialize() {
-    const Blockly = window.Blockly;
+  function defineBlocks(Blockly) {
+    Blockly.Msg.DUPLICATE_BLOCK = 'Duplicar bloque';
     Blockly.defineBlocksWithJsonArray([
+      {
+        type: 'tc_on_start',
+        message0: 'al iniciar el juego %1',
+        args0: [{ type: 'input_statement', name: 'DO' }],
+        colour: 280,
+        tooltip: 'Ejecuta estos bloques al comenzar la partida.',
+        helpUrl: ''
+      },
+      {
+        type: 'tc_end_game',
+        message0: 'terminar juego: %1',
+        args0: [{ type: 'field_dropdown', name: 'RESULT', options: [['Victoria', 'victoria'], ['Game Over', 'game_over']] }],
+        previousStatement: null,
+        nextStatement: null,
+        colour: 0,
+        helpUrl: ''
+      },
+      {
+        type: 'tc_start_game',
+        message0: 'iniciar juego',
+        previousStatement: null,
+        nextStatement: null,
+        colour: 280,
+        helpUrl: ''
+      },
       {
         type: 'tc_when_key',
         message0: 'al presionar %1',
         args0: [{ type: 'field_dropdown', name: 'KEY', options: [
           ['↑ Flecha arriba', 'ArrowUp'], ['↓ Flecha abajo', 'ArrowDown'],
           ['← Flecha izquierda', 'ArrowLeft'], ['→ Flecha derecha', 'ArrowRight'],
-          ['W', 'KeyW'], ['A', 'KeyA'], ['S', 'KeyS'], ['D', 'KeyD']
+          ['W', 'KeyW'], ['A', 'KeyA'], ['S', 'KeyS'], ['D', 'KeyD'],
+          ['Espacio', 'Space']
         ] }],
         message1: 'hacer %1',
         args1: [{ type: 'input_statement', name: 'DO' }],
-        colour: 280,
-        tooltip: 'Ejecuta estos bloques mientras la tecla está presionada.',
+        colour: 260,
+        tooltip: 'Ejecuta los bloques cuando el jugador pulsa esta tecla.',
         helpUrl: ''
       },
       {
@@ -44,34 +79,83 @@
         previousStatement: null,
         nextStatement: null,
         colour: 205,
-        tooltip: 'Mantiene al personaje en movimiento mientras la tecla siga presionada.',
+        helpUrl: ''
+      },
+      {
+        type: 'tc_if_touch',
+        message0: 'si toca %1 entonces %2',
+        args0: [
+          { type: 'field_dropdown', name: 'TARGET', options: [
+            ['una moneda', 'coin'], ['una pared', 'wall'], ['un enemigo', 'enemy'], ['la meta', 'goal']
+          ] },
+          { type: 'input_statement', name: 'DO' }
+        ],
+        previousStatement: null,
+        nextStatement: null,
+        colour: 65,
+        helpUrl: ''
+      },
+      {
+        type: 'tc_touching',
+        message0: 'el jugador toca %1',
+        args0: [{ type: 'field_dropdown', name: 'TARGET', options: [
+          ['una moneda', 'coin'], ['una pared', 'wall'], ['un enemigo', 'enemy'], ['la meta', 'goal']
+        ] }],
+        output: 'Boolean',
+        colour: 65,
+        helpUrl: ''
+      },
+      {
+        type: 'tc_respawn',
+        message0: 'reaparecer %1 en posición aleatoria',
+        args0: [{ type: 'field_dropdown', name: 'TARGET', options: [
+          ['la moneda', 'coin'], ['el enemigo', 'enemy'], ['la meta', 'goal']
+        ] }],
+        previousStatement: null,
+        nextStatement: null,
+        colour: 180,
+        helpUrl: ''
+      },
+      {
+        type: 'tc_projectile',
+        message0: 'disparar proyectil',
+        previousStatement: null,
+        nextStatement: null,
+        colour: 20,
+        helpUrl: ''
+      },
+      {
+        type: 'tc_forever',
+        message0: 'por siempre %1',
+        args0: [{ type: 'input_statement', name: 'DO' }],
+        previousStatement: null,
+        nextStatement: null,
+        colour: 120,
+        tooltip: 'Repite cada fotograma sin bloquear el navegador.',
         helpUrl: ''
       },
       {
         type: 'tc_repeat',
-        message0: 'repetir %1 veces %2',
+        message0: 'repetir %1 veces hacer %2',
         args0: [
-          { type: 'field_number', name: 'TIMES', value: 3, min: 1, max: 100, precision: 1 },
+          { type: 'field_number', name: 'TIMES', value: 10, min: 0, max: 100, precision: 1 },
           { type: 'input_statement', name: 'DO' }
         ],
         previousStatement: null,
         nextStatement: null,
         colour: 120,
-        tooltip: 'Repite las acciones hasta un máximo seguro de 100 veces.',
         helpUrl: ''
       },
       {
-        type: 'tc_if',
-        message0: 'si el jugador toca %1',
-        args0: [{ type: 'field_dropdown', name: 'TARGET', options: [
-          ['una moneda', 'coin'], ['una pared', 'wall'], ['un enemigo', 'enemy'], ['la meta', 'goal']
-        ] }],
-        message1: 'hacer %1',
-        args1: [{ type: 'input_statement', name: 'DO' }],
+        type: 'tc_change_variable',
+        message0: 'cambiar %1 por %2',
+        args0: [
+          { type: 'field_dropdown', name: 'VAR', options: [['puntos', 'puntos'], ['vidas', 'vidas']] },
+          { type: 'field_number', name: 'AMOUNT', value: 1, min: -99, max: 99, precision: 1 }
+        ],
         previousStatement: null,
         nextStatement: null,
-        colour: 65,
-        tooltip: 'Bloque de condición para los retos de colisiones.',
+        colour: 330,
         helpUrl: ''
       },
       {
@@ -80,11 +164,70 @@
         args0: [{ type: 'field_number', name: 'POINTS', value: 1, min: 1, max: 99, precision: 1 }],
         previousStatement: null,
         nextStatement: null,
-        colour: 20,
+        colour: 35,
+        helpUrl: ''
+      },
+      {
+        type: 'tc_show',
+        message0: 'mostrar en pantalla %1',
+        args0: [{ type: 'input_value', name: 'VALUE' }],
+        previousStatement: null,
+        nextStatement: null,
+        colour: 195,
+        helpUrl: ''
+      },
+      {
+        type: 'tc_dialogue',
+        message0: 'diálogo de %1 %2 durante %3 segundo(s)',
+        args0: [
+          { type: 'field_dropdown', name: 'ACTOR', options: [
+            ['personaje', 'player'], ['moneda', 'coin'], ['enemigo', 'enemy'], ['meta', 'goal']
+          ] },
+          { type: 'field_input', name: 'TEXT', text: '¡Hola!' },
+          { type: 'field_number', name: 'SECONDS', value: 2, min: 1, max: 20, precision: 1 }
+        ],
+        previousStatement: null,
+        nextStatement: null,
+        colour: 195,
+        tooltip: 'El globo sigue al objeto y se ajusta al borde superior del lienzo.',
+        helpUrl: ''
+      },
+      {
+        type: 'tc_create_menu',
+        message0: 'crear menú con título %1',
+        args0: [{ type: 'field_input', name: 'TITLE', text: 'Elige una opción' }],
+        message1: 'agregar opciones %1',
+        args1: [{ type: 'input_statement', name: 'OPTIONS' }],
+        previousStatement: null,
+        nextStatement: null,
+        colour: 30,
+        helpUrl: ''
+      },
+      {
+        type: 'tc_menu_option',
+        message0: 'agregar opción al menú %1',
+        args0: [{ type: 'field_input', name: 'LABEL', text: 'Jugar' }],
+        previousStatement: null,
+        nextStatement: null,
+        colour: 30,
+        helpUrl: ''
+      },
+      {
+        type: 'tc_menu_choice',
+        message0: 'al elegir opción %1 hacer %2',
+        args0: [
+          { type: 'field_input', name: 'LABEL', text: 'Jugar' },
+          { type: 'input_statement', name: 'DO' }
+        ],
+        previousStatement: null,
+        nextStatement: null,
+        colour: 30,
         helpUrl: ''
       }
     ]);
+  }
 
+  function generatorFor(Blockly) {
     const generator = Blockly.JavaScript ||
       Blockly.javascriptGenerator ||
       (window.javascript && window.javascript.javascriptGenerator) ||
@@ -93,40 +236,110 @@
       throw new Error('No se pudo cargar el generador JavaScript de Blockly.');
     }
     generator.forBlock = generator.forBlock || {};
-    generator.forBlock.tc_when_key = (block, gen) => {
-      const body = gen.statementToCode(block, 'DO');
-      return `registerKey(${JSON.stringify(block.getFieldValue('KEY'))}, function(pressed) {\n${body}});\n`;
-    };
+    const blockCode = (block, name) => generator.statementToCode(block, name);
+    const textCode = (block, name) => generator.valueToCode(block, name, generator.ORDER_NONE) || "''";
+    generator.forBlock.tc_on_start = (block) =>
+      `onStart(function() {\n${blockCode(block, 'DO')}});\n`;
+    generator.forBlock.tc_end_game = (block) =>
+      `endGame(${JSON.stringify(block.getFieldValue('RESULT'))});\n`;
+    generator.forBlock.tc_start_game = () => 'startGame();\n';
+    generator.forBlock.tc_when_key = (block) =>
+      `registerKey(${JSON.stringify(block.getFieldValue('KEY'))}, function() {\n${blockCode(block, 'DO')}});\n`;
     generator.forBlock.tc_move = (block) =>
-      `movePlayer(${JSON.stringify(block.getFieldValue('DIRECTION'))}, pressed);\n`;
-    generator.forBlock.tc_repeat = (block, gen) => {
-      const times = Math.min(100, Math.max(1, Number(block.getFieldValue('TIMES')) || 1));
-      return `for (let tc_i = 0; tc_i < ${times}; tc_i++) {\n  tcLoopGuard();\n${gen.statementToCode(block, 'DO')}}\n`;
-    };
-    generator.forBlock.tc_if = (block, gen) => {
-      const body = gen.statementToCode(block, 'DO');
-      return `if (window.TramaGame && window.TramaGame.collides(${JSON.stringify(block.getFieldValue('TARGET'))})) {\n${body}}\n`;
-    };
+      `movePlayer(${JSON.stringify(block.getFieldValue('DIRECTION'))});\n`;
+    generator.forBlock.tc_if_touch = (block) =>
+      `ifTouching(${JSON.stringify(block.getFieldValue('TARGET'))}, function() {\n${blockCode(block, 'DO')}});\n`;
+    generator.forBlock.tc_touching = (block) =>
+      [`touching(${JSON.stringify(block.getFieldValue('TARGET'))})`, generator.ORDER_FUNCTION_CALL];
+    generator.forBlock.tc_respawn = (block) =>
+      `respawnRandom(${JSON.stringify(block.getFieldValue('TARGET'))});\n`;
+    generator.forBlock.tc_projectile = () => 'fireProjectile();\n';
+    generator.forBlock.tc_forever = (block) =>
+      `onTick(function() {\n${blockCode(block, 'DO')}});\n`;
+    generator.forBlock.tc_change_variable = (block) =>
+      `changeVariable(${JSON.stringify(block.getFieldValue('VAR'))}, ${Number(block.getFieldValue('AMOUNT')) || 0});\n`;
     generator.forBlock.tc_add_points = (block) =>
-      `if (window.TramaGame) window.TramaGame.addPoints(${Math.max(1, Number(block.getFieldValue('POINTS')) || 1)});\n`;
+      `changeVariable('puntos', ${Math.max(1, Number(block.getFieldValue('POINTS')) || 1)});\n`;
+    generator.forBlock.tc_show = (block) =>
+      `showMessage(${textCode(block, 'VALUE')});\n`;
+    generator.forBlock.tc_dialogue = (block) =>
+      `showDialogue(${JSON.stringify(block.getFieldValue('ACTOR'))}, ${JSON.stringify(block.getFieldValue('TEXT'))}, ${Number(block.getFieldValue('SECONDS')) || 2});\n`;
+    generator.forBlock.tc_create_menu = (block) =>
+      `createMenu(${JSON.stringify(block.getFieldValue('TITLE'))});\n${blockCode(block, 'OPTIONS')}`;
+    generator.forBlock.tc_menu_option = (block) =>
+      `addMenuOption(${JSON.stringify(block.getFieldValue('LABEL'))});\n`;
+    generator.forBlock.tc_menu_choice = (block) =>
+      `onMenuChoice(${JSON.stringify(block.getFieldValue('LABEL'))}, function() {\n${blockCode(block, 'DO')}});\n`;
+    generator.forBlock.controls_repeat_ext = (block) => {
+      const repeats = generator.valueToCode(block, 'TIMES', generator.ORDER_NONE) || '0';
+      return `for (let tc_repeat_i = 0; tc_repeat_i < Math.min(100, Math.max(0, Number(${repeats}) || 0)); tc_repeat_i++) {\n  tcLoopGuard();\n  markRepeat();\n${blockCode(block, 'DO')}}\n`;
+    };
+    generator.forBlock.tc_repeat = (block) => {
+      const repeats = Math.max(0, Math.min(100, Number(block.getFieldValue('TIMES')) || 0));
+      return `for (let tc_repeat_i = 0; tc_repeat_i < ${repeats}; tc_repeat_i++) {\n  tcLoopGuard();\n  markRepeat();\n${blockCode(block, 'DO')}}\n`;
+    };
+    generator.forBlock.math_arithmetic = (block) => {
+      const left = generator.valueToCode(block, 'A', generator.ORDER_ADDITION) || '0';
+      const right = generator.valueToCode(block, 'B', generator.ORDER_ADDITION) || '0';
+      const operation = block.getFieldValue('OP');
+      if (operation === 'DIVIDE') {
+        return [`(Number(${right}) === 0 ? 0 : (Number(${left}) / Number(${right})))`, generator.ORDER_CONDITIONAL];
+      }
+      const symbols = { ADD: '+', MINUS: '-', MULTIPLY: '*' };
+      return [`(Number(${left}) ${symbols[operation] || '+'} Number(${right}))`, generator.ORDER_ADDITION];
+    };
+    generator.forBlock.math_random_int = (block) => {
+      const from = generator.valueToCode(block, 'FROM', generator.ORDER_NONE) || '0';
+      const to = generator.valueToCode(block, 'TO', generator.ORDER_NONE) || '0';
+      return [`randomInt(${from}, ${to})`, generator.ORDER_FUNCTION_CALL];
+    };
+    generator.forBlock.variables_get = (block) => {
+      const model = block.workspace.getVariableById(block.getFieldValue('VAR'));
+      return [`getVariable(${JSON.stringify(model ? model.name : 'puntos')})`, generator.ORDER_FUNCTION_CALL];
+    };
+    generator.forBlock.variables_set = (block) => {
+      const model = block.workspace.getVariableById(block.getFieldValue('VAR'));
+      const value = generator.valueToCode(block, 'VALUE', generator.ORDER_NONE) || '0';
+      return `setVariable(${JSON.stringify(model ? model.name : 'puntos')}, ${value});\n`;
+    };
+    return generator;
+  }
 
-    const allowed = new Set(challenge.bloques_permitidos);
-    const category = (name, colour, types) => ({
+  function createToolbox() {
+    const category = (name, colour, blocks) => ({
       kind: 'category', name, colour,
-      contents: types.filter((type) => allowed.has(type)).map((type) => ({ kind: 'block', type }))
+      contents: blocks.map((type) => ({ kind: 'block', type }))
     });
-    const toolbox = {
+    return {
       kind: 'categoryToolbox',
       contents: [
-        category('Eventos', '#8b5cf6', ['tc_when_key']),
-        category('Movimiento', '#3b82f6', ['tc_move']),
-        category('Control', '#22a06b', ['tc_repeat', 'tc_if']),
-        category('Puntuación', '#f59e0b', ['tc_add_points'])
-      ].filter((item) => item.contents.length)
+        category('Inicio / Fin', '#8b5cf6', ['tc_on_start', 'tc_start_game', 'tc_end_game']),
+        category('Eventos', '#a855f7', ['tc_when_key']),
+        category('Movimiento y acciones', '#3b82f6', [
+          'tc_move', 'tc_if_touch', 'tc_touching', 'tc_respawn', 'tc_projectile'
+        ]),
+        category('Condicionales y lógica', '#22a06b', [
+          'controls_if', 'logic_compare', 'logic_operation', 'logic_negate', 'logic_boolean'
+        ]),
+        { kind: 'category', name: 'Variables', colour: '#d34a91', custom: 'VARIABLE' },
+        category('Matemáticas', '#f59e0b', [
+          'math_number', 'math_arithmetic', 'math_random_int'
+        ]),
+        category('Bucles', '#60a5fa', ['tc_forever', 'tc_repeat']),
+        category('Mensajes y diálogos', '#14b8a6', ['tc_show', 'tc_dialogue', 'text']),
+        category('Menús interactivos', '#f97316', [
+          'tc_create_menu', 'tc_menu_option', 'tc_menu_choice'
+        ])
+      ]
     };
+  }
 
+  function initialize() {
+    const Blockly = window.Blockly;
+    defineBlocks(Blockly);
+    const generator = generatorFor(Blockly);
     workspace = Blockly.inject('blockly-workspace', {
-      toolbox,
+      toolbox: createToolbox(),
       renderer: 'zelos',
       media: 'https://unpkg.com/blockly@10.4.3/media/',
       trashcan: true,
@@ -138,20 +351,65 @@
 
     workspace.addChangeListener((event) => {
       if (event.isUiEvent || restoringWorkspace) return;
-      updateProgram();
+      const currentSnapshot = JSON.stringify(BlocklySerialization().save(workspace));
+      if (currentSnapshot === lastWorkspaceSnapshot) return;
+      lastWorkspaceSnapshot = currentSnapshot;
+      updateProgram(generator);
       status.textContent = 'Cambios sin guardar';
-      window.clearTimeout(saveTimer);
-      saveTimer = window.setTimeout(saveProgress, 1200);
+      scheduleProgressSave();
     });
-    document.getElementById('save-button').addEventListener('click', saveProgress);
-    restoreProgress();
+    document.getElementById('save-button').addEventListener('click', () => saveProgress(true));
+    document.getElementById('reset-button').addEventListener('click', resetWorkspace);
+    document.getElementById('duplicate-block-button').addEventListener('click', () => duplicateSelectedBlock(Blockly));
+
+    window.TramaGame.registerObjectiveListener((checks, completed) => {
+      latestChecks = completionSaved ? challenge.objetivos.map(() => true) : checks;
+      if (hasRun && !completionSaved && JSON.stringify(latestChecks) !== lastObjectiveSnapshot) {
+        lastObjectiveSnapshot = JSON.stringify(latestChecks);
+        scheduleProgressSave();
+      }
+      if (completionSaved) {
+        latestChecks.forEach((_, index) => {
+          const indicator = document.querySelector(`[data-objective="${index}"] .objective-check`);
+          if (indicator) {
+            indicator.textContent = '✓';
+            indicator.classList.add('is-complete');
+            indicator.setAttribute('aria-label', 'Cumplido');
+          }
+        });
+      }
+      if (completionSaved) {
+        feedback.textContent = '¡Reto superado! Completaste todos los objetivos. El siguiente reto ya está desbloqueado.';
+        feedback.classList.add('is-success');
+      } else if (completed && hasRun && !completionSaving) {
+        window.clearTimeout(saveTimer);
+        completionSaving = true;
+        feedback.textContent = '¡Objetivos cumplidos! Guardando la finalización…';
+        feedback.classList.add('is-success');
+        saveProgress(true, true);
+      } else if (completed) {
+        feedback.textContent = 'Todos los objetivos están cumplidos. Inicia el juego para guardar el reto.';
+        feedback.classList.add('is-success');
+      } else {
+        updateIncompleteMessage();
+      }
+      updateNextChallenge(completionSaved);
+    });
+    window.TramaGame.registerRunListener(() => {
+      hasRun = true;
+      const { completed } = window.TramaGame.getObjectiveChecks().length
+        ? { completed: window.TramaGame.getObjectiveChecks().every(Boolean) }
+        : { completed: false };
+      if (!completed) updateIncompleteMessage();
+    });
+    restoreProgress(generator);
   }
 
-  function updateProgram() {
+  function updateProgram(generator) {
     if (!workspace) return;
     try {
-      const code = BlocklyCode();
-      codeOutput.textContent = code || 'Conecta tus bloques para generar código.';
+      const code = generator.workspaceToCode(workspace);
+      codeOutput.textContent = code || 'Tu programa está vacío. Elige bloques para empezar.';
       window.TramaGame.runCode(code);
     } catch (error) {
       console.error('No se pudo generar el código de Blockly:', error);
@@ -159,52 +417,133 @@
     }
   }
 
-  function BlocklyCode() {
-    const generator = window.Blockly.JavaScript ||
-      window.Blockly.javascriptGenerator ||
-      (window.javascript && window.javascript.javascriptGenerator) ||
-      window.javascriptGenerator;
-    return generator.workspaceToCode(workspace);
+  function updateIncompleteMessage() {
+    const pending = challenge.objetivos.filter((_, index) => !latestChecks[index]);
+    feedback.textContent = hasRun && pending.length
+      ? `Todavía falta: ${pending.join(' · ')}. Puedes seguir editando y probando.`
+      : 'Completa todos los objetivos para desbloquear el siguiente reto.';
+    feedback.classList.remove('is-success');
   }
 
-  function makeStarterWorkspace() {
-    for (const [key, direction] of [
-      ['ArrowUp', 'up'], ['ArrowDown', 'down'], ['ArrowLeft', 'left'], ['ArrowRight', 'right']
-    ]) {
-      const event = workspace.newBlock('tc_when_key');
-      const move = workspace.newBlock('tc_move');
-      event.setFieldValue(key, 'KEY');
-      move.setFieldValue(direction, 'DIRECTION');
-      event.getInput('DO').connection.connect(move.previousConnection);
-      event.initSvg(); move.initSvg();
-      event.render(); move.render();
-      event.moveBy(36 + (direction === 'right' || direction === 'left' ? 320 : 0), 30 + (direction === 'down' || direction === 'right' ? 170 : 0));
-    }
-    updateProgram();
+  function updateNextChallenge(completed) {
+    const link = document.getElementById('next-challenge-link');
+    const locked = document.getElementById('next-challenge-locked');
+    if (!link || !locked) return;
+    link.hidden = !completed;
+    locked.hidden = completed;
   }
 
-  async function restoreProgress() {
+  function scheduleProgressSave() {
+    window.clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => saveProgress(false), 1200);
+  }
+
+  async function restoreProgress(generator) {
     try {
       const response = await fetch(`api/cargar.php?reto_id=${challenge.id}`, { credentials: 'same-origin' });
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'No se pudo cargar el progreso.');
       if (data.workspace) {
-        window.Blockly.serialization.workspaces.load(data.workspace, workspace);
-        status.textContent = 'Progreso cargado';
+        BlocklySerialization().load(data.workspace, workspace);
+        status.textContent = 'Proyecto guardado cargado';
       } else {
-        makeStarterWorkspace();
+        status.textContent = 'Espacio de trabajo vacío';
       }
-      updateProgram();
+      ensureDefaultVariables();
+      lastWorkspaceSnapshot = JSON.stringify(BlocklySerialization().save(workspace));
+      completionSaved = data.completado === true;
+      if (data.completado) {
+        latestChecks = challenge.objetivos.map(() => true);
+        latestChecks.forEach((_, index) => {
+          const indicator = document.querySelector(`[data-objective="${index}"] .objective-check`);
+          if (indicator) {
+            indicator.textContent = '✓';
+            indicator.classList.add('is-complete');
+            indicator.setAttribute('aria-label', 'Cumplido');
+          }
+        });
+        feedback.textContent = 'Reto superado. El siguiente reto está desbloqueado.';
+        feedback.classList.add('is-success');
+        updateNextChallenge(true);
+        window.TramaGame.restoreCompleted();
+      }
+      updateProgram(generator);
     } catch (error) {
       console.error('Error cargando el progreso:', error);
       status.textContent = error.message || 'No se pudo cargar el progreso';
-      makeStarterWorkspace();
+      ensureDefaultVariables();
+      lastWorkspaceSnapshot = JSON.stringify(BlocklySerialization().save(workspace));
+      updateProgram(generator);
     } finally {
       restoringWorkspace = false;
     }
   }
 
-  async function saveProgress() {
+  function BlocklySerialization() {
+    return window.Blockly.serialization.workspaces;
+  }
+
+  function showToast(message) {
+    const toast = document.getElementById('editor-toast');
+    if (!toast) return;
+    toast.textContent = message;
+    toast.hidden = false;
+    toast.classList.add('is-visible');
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => {
+      toast.classList.remove('is-visible');
+      toast.hidden = true;
+    }, 2400);
+  }
+
+  function duplicateSelectedBlock(Blockly) {
+    const selected = Blockly.common && typeof Blockly.common.getSelected === 'function'
+      ? Blockly.common.getSelected()
+      : (typeof Blockly.getSelected === 'function' ? Blockly.getSelected() : null);
+    if (!selected || selected.workspace !== workspace || typeof selected.getRelativeToSurfaceXY !== 'function') {
+      showToast('Selecciona un bloque primero para duplicarlo');
+      return;
+    }
+
+    try {
+      const state = JSON.parse(JSON.stringify(Blockly.serialization.blocks.save(selected)));
+      const position = selected.getRelativeToSurfaceXY();
+      const existingTopBlocks = new Set(workspace.getTopBlocks(false).map((block) => block.id));
+      const stripBlockIds = (value) => {
+        if (Array.isArray(value)) {
+          value.forEach(stripBlockIds);
+        } else if (value && typeof value === 'object') {
+          delete value.id;
+          Object.values(value).forEach(stripBlockIds);
+        }
+      };
+      stripBlockIds(state);
+      state.x = position.x + 30;
+      state.y = position.y + 30;
+
+      Blockly.Events.setGroup(true);
+      try {
+        Blockly.serialization.blocks.append(state, workspace);
+      } finally {
+        Blockly.Events.setGroup(false);
+      }
+
+      const duplicate = workspace.getTopBlocks(false).find((block) => !existingTopBlocks.has(block.id));
+      if (duplicate && typeof duplicate.select === 'function') duplicate.select();
+      status.textContent = 'Bloque duplicado';
+      showToast('Bloque duplicado. Puedes editar sus valores.');
+    } catch (error) {
+      console.error('No se pudo duplicar el bloque seleccionado:', error);
+      showToast('No se pudo duplicar el bloque seleccionado.');
+    }
+  }
+
+  function ensureDefaultVariables() {
+    if (!workspace.getVariable('puntos')) workspace.createVariable('puntos');
+    if (!workspace.getVariable('vidas')) workspace.createVariable('vidas');
+  }
+
+  async function saveProgress(manual = false, completed = false) {
     if (!workspace) return;
     status.textContent = 'Guardando…';
     try {
@@ -217,16 +556,53 @@
         },
         body: JSON.stringify({
           reto_id: challenge.id,
-          workspace: window.Blockly.serialization.workspaces.save(workspace)
+          workspace: BlocklySerialization().save(workspace),
+          objetivos: latestChecks,
+          completado: completed,
+          manual
         })
       });
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'No se pudo guardar.');
-      status.textContent = 'Progreso guardado';
+      if (completed && !data.completado) {
+        throw new Error('El servidor no confirmó la finalización del reto.');
+      }
+      lastWorkspaceSnapshot = JSON.stringify(BlocklySerialization().save(workspace));
+      if (data.completado) {
+        completionSaved = true;
+        feedback.textContent = '¡Reto superado! Completaste todos los objetivos. El siguiente reto ya está desbloqueado.';
+        feedback.classList.add('is-success');
+        updateNextChallenge(true);
+      }
+      status.textContent = data.completado ? 'Reto completado y progreso guardado' : 'Progreso guardado';
     } catch (error) {
       console.error('Error guardando el progreso:', error);
       status.textContent = error.message || 'Error al guardar';
+      if (completed) {
+        completionSaved = false;
+        feedback.textContent = 'Se cumplieron los objetivos, pero no se pudo guardar la finalización. Pulsa Guardar o vuelve a probar.';
+        feedback.classList.remove('is-success');
+        updateNextChallenge(false);
+      }
+    } finally {
+      if (completed) completionSaving = false;
     }
+  }
+
+  function resetWorkspace() {
+    if (!workspace) return;
+    workspace.clear();
+    ensureDefaultVariables();
+    window.TramaGame.reset();
+    hasRun = false;
+    codeOutput.textContent = 'Tu programa está vacío. Elige bloques para empezar.';
+    if (!completionSaved) {
+      feedback.textContent = 'Reto reiniciado. Construye tu programa para volver a intentarlo.';
+      feedback.classList.remove('is-success');
+    }
+    updateNextChallenge(completionSaved);
+    status.textContent = 'Lienzo y bloques reiniciados';
+    saveProgress(true);
   }
 
   waitForBlockly();

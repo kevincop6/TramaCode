@@ -11,7 +11,25 @@ if ($retoId === false || $retoId === null) {
 }
 
 try {
-    $query = db_connection()->prepare(
+    $pdo = db_connection();
+    if ($retoId > 1) {
+        $previousChallenge = $pdo->prepare(
+            'SELECT p.estado FROM progreso_proyectos p
+             INNER JOIN usuarios u ON u.id = p.usuario_id
+             WHERE u.session_key = :session_key AND p.reto_id = :reto_id'
+        );
+        $previousChallenge->execute([
+            'session_key' => $_SESSION['tramacode_session_key'],
+            'reto_id' => $retoId - 1,
+        ]);
+        if ($previousChallenge->fetchColumn() !== 'completado') {
+            http_response_code(403);
+            echo '<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="assets/css/style.css"><title>Reto bloqueado — TramaCode</title><body class="editor-page"><main class="locked-page"><p class="eyebrow">SIGUE PRACTICANDO</p><h1>Este reto aún está bloqueado</h1><p>Completa todos los objetivos del reto anterior para desbloquear el siguiente.</p><a class="button button-primary" href="editor.php?reto=' . ($retoId - 1) . '">Volver al reto anterior</a><a class="button button-quiet" href="index.php">Ver los retos</a></main></body></html>';
+            exit;
+        }
+    }
+
+    $query = $pdo->prepare(
         'SELECT id, titulo, descripcion, objetivos, dificultad, bloques_permitidos, imagenes
          FROM retos WHERE id = :id'
     );
@@ -21,6 +39,16 @@ try {
     error_log('TramaCode editor.php: ' . $exception->getMessage());
     render_database_setup_error();
 }
+$progressQuery = $pdo->prepare(
+    'SELECT p.estado FROM progreso_proyectos p
+     INNER JOIN usuarios u ON u.id = p.usuario_id
+     WHERE u.session_key = :session_key AND p.reto_id = :reto_id'
+);
+$progressQuery->execute([
+    'session_key' => $_SESSION['tramacode_session_key'],
+    'reto_id' => $retoId,
+]);
+$isCompleted = $progressQuery->fetchColumn() === 'completado';
 if (!$reto) {
     http_response_code(404);
     exit('Reto no encontrado.');
@@ -58,10 +86,16 @@ $retoJson = json_encode($reto, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSO
     <section class="editor-panel workspace-panel" aria-label="Editor de bloques">
       <div class="panel-heading">
         <div><p class="eyebrow">CONSTRUYE TU PROGRAMA</p><h1>Bloques</h1></div>
-        <span class="shortcut-badge">Ctrl Z / Ctrl Y</span>
+        <div class="workspace-actions">
+          <span class="shortcut-badge">Ctrl Z / Ctrl Y</span>
+          <button id="duplicate-block-button" class="button button-quiet duplicate-button" type="button" title="Duplica el bloque seleccionado y su contenido">
+            <span aria-hidden="true">▢</span> Duplicar seleccionado
+          </button>
+        </div>
       </div>
       <div id="blockly-workspace" aria-label="Área de bloques Blockly"></div>
       <div class="workspace-foot"><span class="online-dot"></span><span id="save-status">Listo para crear</span></div>
+      <div id="editor-toast" class="editor-toast" role="status" aria-live="polite" hidden></div>
     </section>
 
     <section class="editor-panel game-panel" aria-label="Vista previa del juego">
@@ -91,15 +125,23 @@ $retoJson = json_encode($reto, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSO
         <h2><?= escape_html($reto['titulo']) ?></h2>
         <p class="mission-description"><?= escape_html($reto['descripcion']) ?></p>
         <ul class="objective-list">
-          <?php foreach ($reto['objetivos'] as $objetivo): ?>
-            <li><span class="objective-check" aria-hidden="true">✓</span><?= escape_html((string) $objetivo) ?></li>
+          <?php foreach ($reto['objetivos'] as $index => $objetivo): ?>
+            <li data-objective="<?= (int) $index ?>">
+              <span class="objective-check" role="img" aria-label="Pendiente">○</span>
+              <span><?= escape_html((string) $objetivo) ?></span>
+            </li>
           <?php endforeach; ?>
         </ul>
+        <p id="game-score" class="game-score" aria-live="polite">Puntos: 0 · Vidas: 3</p>
+        <div id="objective-feedback" class="objective-feedback" role="status" aria-live="polite">Completa los objetivos para desbloquear el siguiente reto.</div>
         <div class="mission-tip"><span aria-hidden="true">✦</span><p><strong>Pista</strong><br>Arrastra los bloques al espacio de trabajo y encájalos para dar instrucciones.</p></div>
       </div>
       <nav class="challenge-nav" aria-label="Navegar entre retos">
         <?php if ($retoId > 1): ?><a href="editor.php?reto=<?= $retoId - 1 ?>">← Reto anterior</a><?php endif; ?>
-        <?php if ($retoId < 5): ?><a href="editor.php?reto=<?= $retoId + 1 ?>">Reto siguiente →</a><?php endif; ?>
+        <?php if ($retoId < 5): ?>
+          <a id="next-challenge-link" href="editor.php?reto=<?= $retoId + 1 ?>" <?= $isCompleted ? '' : 'hidden' ?>>Reto siguiente →</a>
+          <span id="next-challenge-locked" class="challenge-locked" <?= $isCompleted ? 'hidden' : '' ?>>Completa los objetivos para continuar</span>
+        <?php endif; ?>
       </nav>
     </aside>
   </main>
