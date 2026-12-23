@@ -19,6 +19,7 @@ try {
          FROM retos r
          LEFT JOIN progreso_proyectos p
            ON p.reto_id = r.id AND p.usuario_id = :usuario_id
+         WHERE r.id BETWEEN 1 AND 5
          ORDER BY r.orden'
     );
     $query->execute(['usuario_id' => $studentId]);
@@ -55,6 +56,31 @@ try {
         ];
     }
 
+    $freeQuery = $pdo->prepare(
+        'SELECT workspace, assets_json, estado, progreso_porcentaje
+         FROM progreso_proyectos WHERE usuario_id = :usuario_id AND reto_id = 0'
+    );
+    $freeQuery->execute(['usuario_id' => $studentId]);
+    $freeRow = $freeQuery->fetch();
+    $freeWorkspace = $emptyWorkspace;
+    $freeAssets = [];
+    $freeState = 'por_empezar';
+    if ($freeRow) {
+        $freeState = (string) $freeRow['estado'];
+        $decodedWorkspace = json_decode((string) $freeRow['workspace']);
+        if (json_last_error() !== JSON_ERROR_NONE || !$decodedWorkspace instanceof stdClass) {
+            throw new RuntimeException('Hay un workspace inválido en el proyecto propio.');
+        }
+        $freeWorkspace = $decodedWorkspace;
+        if (is_string($freeRow['assets_json'] ?? null)) {
+            $decodedAssets = json_decode($freeRow['assets_json'], true);
+            $freeAssets = validate_image_assets($decodedAssets);
+            if ($freeAssets === null) {
+                throw new RuntimeException('Hay imágenes inválidas en el proyecto propio.');
+            }
+        }
+    }
+
     $exportedAt = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format(DATE_ATOM);
     $backup = [
         'aplicacion' => 'TramaCode',
@@ -65,6 +91,12 @@ try {
             array_sum(array_column($challenges, 'progreso_porcentaje')) / count($challenges)
         ),
         'retos' => $challenges,
+        'modo_libre' => [
+            'estado' => $freeState,
+            'progreso_porcentaje' => 0,
+            'workspace' => $freeWorkspace,
+            'assets_base64' => (object) $freeAssets,
+        ],
     ];
 
     $asciiName = function_exists('iconv')

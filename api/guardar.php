@@ -13,7 +13,7 @@ if (!is_string($csrf) || !hash_equals($_SESSION['tramacode_csrf'], $csrf)) {
 }
 
 $raw = file_get_contents('php://input');
-if ($raw === false || strlen($raw) > 262144) {
+if ($raw === false || strlen($raw) > 12000000) {
     json_response(['ok' => false, 'error' => 'La solicitud supera el límite permitido.'], 413);
 }
 $decodedInput = json_decode($raw);
@@ -23,7 +23,7 @@ if (!$decodedInput instanceof stdClass || !is_array($input) || json_last_error()
 }
 
 $retoId = filter_var($input['reto_id'] ?? null, FILTER_VALIDATE_INT, [
-    'options' => ['min_range' => 1, 'max_range' => 5],
+    'options' => ['min_range' => 0, 'max_range' => 5],
 ]);
 $workspace = $input['workspace'] ?? null;
 if ($retoId === false || !is_array($workspace) || !(($decodedInput->workspace ?? null) instanceof stdClass)) {
@@ -47,6 +47,28 @@ if (
 ) {
     json_response(['ok' => false, 'error' => 'La estructura del workspace no es válida.'], 422);
 }
+$assetsJson = null;
+if ($retoId === 0) {
+    $assetInput = property_exists($decodedInput, 'assets_base64')
+        ? $decodedInput->assets_base64
+        : (object) [];
+    if (!($assetInput instanceof stdClass)) {
+        json_response(['ok' => false, 'error' => 'El diccionario assets_base64 no es válido.'], 422);
+    }
+    $assets = validate_image_assets($assetInput);
+    if ($assets === null) {
+        json_response([
+            'ok' => false,
+            'error' => 'Una imagen personalizada tiene formato inválido o supera el límite de 1 MB por archivo.',
+        ], 422);
+    }
+    $assetsJson = json_encode($assets, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($assetsJson === false) {
+        json_response(['ok' => false, 'error' => 'No se pudieron procesar las imágenes personalizadas.'], 422);
+    }
+} elseif (!empty($input['assets_base64'])) {
+    json_response(['ok' => false, 'error' => 'Las imágenes personalizadas solo se permiten en el Modo Libre.'], 422);
+}
 
 try {
     $pdo = db_connection();
@@ -60,23 +82,26 @@ try {
     if (!is_array($requiredObjectives) || count($objectives) !== count($requiredObjectives)) {
         json_response(['ok' => false, 'error' => 'Envía el estado de todos los objetivos antes de guardar.'], 422);
     }
-    $percentage = (int) round(
-        count(array_filter($objectives, static fn(bool $complete): bool => $complete))
-        * 100 / max(1, count($requiredObjectives))
-    );
-    $verifiedCompletion = $requestedCompletion && !in_array(false, $objectives, true);
+    $percentage = $retoId === 0
+        ? 0
+        : (int) round(
+            count(array_filter($objectives, static fn(bool $complete): bool => $complete))
+            * 100 / max(1, count($requiredObjectives))
+        );
+    $verifiedCompletion = $retoId !== 0 && $requestedCompletion && !in_array(false, $objectives, true);
     if ($requestedCompletion && !$verifiedCompletion) {
         json_response(['ok' => false, 'error' => 'No se puede completar el reto si faltan objetivos.'], 422);
     }
     $studentId = current_student_id($pdo);
     $save = $pdo->prepare(
         "INSERT INTO progreso_proyectos
-          (usuario_id, reto_id, workspace, estado, progreso_porcentaje, completado_en, guardado_explicito)
+          (usuario_id, reto_id, workspace, assets_json, estado, progreso_porcentaje, completado_en, guardado_explicito)
          VALUES
-          (:usuario_id, :reto_id, :workspace, :estado, :progreso_porcentaje,
+          (:usuario_id, :reto_id, :workspace, :assets_json, :estado, :progreso_porcentaje,
            IF(:verified = 1, CURRENT_TIMESTAMP, NULL), :manual)
          ON DUPLICATE KEY UPDATE
           workspace = VALUES(workspace),
+          assets_json = VALUES(assets_json),
           progreso_porcentaje = IF(estado = 'completado', 100, VALUES(progreso_porcentaje)),
           estado = IF(VALUES(estado) = 'completado', 'completado', estado),
           completado_en = IF(VALUES(estado) = 'completado', COALESCE(completado_en, CURRENT_TIMESTAMP), completado_en),
@@ -87,6 +112,7 @@ try {
         'usuario_id' => $studentId,
         'reto_id' => $retoId,
         'workspace' => $workspaceJson,
+        'assets_json' => $assetsJson,
         'estado' => $verifiedCompletion ? 'completado' : 'en_progreso',
         'progreso_porcentaje' => $verifiedCompletion ? 100 : $percentage,
         'verified' => $verifiedCompletion ? 1 : 0,

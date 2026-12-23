@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/config/db.php';
+tramacode_require_installed();
 
 if (
     $_SERVER['REQUEST_METHOD'] === 'POST' &&
@@ -51,10 +52,16 @@ try {
                 p.estado, p.puntuacion, p.progreso_porcentaje
          FROM retos r
          LEFT JOIN progreso_proyectos p ON p.reto_id = r.id AND p.usuario_id = :usuario_id
+         WHERE r.id BETWEEN 1 AND 5
          ORDER BY r.orden'
     );
     $statement->execute(['usuario_id' => $studentId]);
     $retos = $statement->fetchAll();
+    $freeProgress = $pdo->prepare(
+        'SELECT estado FROM progreso_proyectos WHERE usuario_id = :usuario_id AND reto_id = 0'
+    );
+    $freeProgress->execute(['usuario_id' => $studentId]);
+    $freeModeStarted = $freeProgress->fetchColumn() !== false;
     $nameQuery = $pdo->prepare('SELECT nombre FROM usuarios WHERE id = :id');
     $nameQuery->execute(['id' => $studentId]);
     $nombreEstudiante = (string) ($nameQuery->fetchColumn() ?: 'Estudiante');
@@ -80,6 +87,7 @@ $iconos = ['⌨️', '🪙', '🧩', '⚡', '🚀'];
   <meta name="csrf-token" content="<?= escape_html($_SESSION['tramacode_csrf']) ?>">
   <title>TramaCode — aprende creando juegos</title>
   <link rel="stylesheet" href="assets/css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11" defer></script>
 </head>
 <body class="home-page">
   <header class="site-header">
@@ -132,6 +140,20 @@ $iconos = ['⌨️', '🪙', '🧩', '⚡', '🚀'];
             </div>
           </article>
         <?php endforeach; ?>
+        <article class="challenge-card free-mode-card">
+          <div class="challenge-card-top">
+            <span class="challenge-icon" aria-hidden="true">🎮</span>
+            <span class="difficulty">SIN LÍMITES</span>
+          </div>
+          <p class="challenge-number">PROYECTO PERSONAL</p>
+          <h3>Modo Libre: Tu Propio Juego</h3>
+          <p class="challenge-description">Crea el minijuego que imagines con todos los bloques, sin objetivos obligatorios, y personaliza sus imágenes.</p>
+          <div class="challenge-card-bottom">
+            <span class="challenge-status"><span class="status-dot status-<?= $freeModeStarted ? 'active' : 'new' ?>"></span><?= $freeModeStarted ? 'En progreso' : 'Espacio libre' ?></span>
+            <span class="challenge-percent">Opcional</span>
+            <a class="challenge-link" href="editor.php?reto=libre" aria-label="Abrir Modo Libre: Tu Propio Juego">Crear <span aria-hidden="true">→</span></a>
+          </div>
+        </article>
       </div>
     </section>
 
@@ -177,6 +199,13 @@ $iconos = ['⌨️', '🪙', '🧩', '⚡', '🚀'];
         if (!fileInput.files.length) {
           feedback.textContent = 'Selecciona un archivo .json para importar.';
           feedback.className = 'backup-feedback is-error';
+          window.Swal.fire({ icon: 'warning', title: 'Selecciona un archivo', text: 'Elige un respaldo .json para importar.' });
+          return;
+        }
+        if (fileInput.files[0].size > 12000000) {
+          feedback.textContent = 'El archivo supera el límite de importación de 12 MB.';
+          feedback.className = 'backup-feedback is-error';
+          window.Swal.fire({ icon: 'warning', title: 'Archivo demasiado grande', text: 'El respaldo no puede superar 12 MB.' });
           return;
         }
 
@@ -196,10 +225,12 @@ $iconos = ['⌨️', '🪙', '🧩', '⚡', '🚀'];
           });
           const result = await response.json();
           if (!response.ok || !result.ok) throw new Error(result.error || 'No se pudo importar el archivo.');
+          await window.Swal.fire({ icon: 'success', title: 'Avance importado', text: result.message || 'Se restauraron tus retos y el Modo Libre.' });
           window.location.assign('index.php');
         } catch (error) {
           feedback.textContent = error.message || 'No se pudo importar el archivo.';
           feedback.className = 'backup-feedback is-error';
+          window.Swal.fire({ icon: 'warning', title: 'No se pudo importar', text: error.message || 'El JSON está dañado o no es un respaldo válido.' });
         } finally {
           button.disabled = false;
         }

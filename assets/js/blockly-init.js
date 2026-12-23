@@ -8,6 +8,15 @@
   const status = document.getElementById('save-status');
   const codeOutput = document.querySelector('#generated-code code');
   const feedback = document.getElementById('objective-feedback');
+  const customAssetLabels = {
+    fondo: 'Escenario',
+    jugador: 'Jugador',
+    moneda: 'Moneda',
+    pared: 'Pared',
+    enemigo: 'Enemigo',
+    meta: 'Meta',
+    proyectil: 'Proyectil'
+  };
   let workspace;
   let saveTimer;
   let restoringWorkspace = true;
@@ -15,9 +24,55 @@
   let completionSaved = false;
   let completionSaving = false;
   let latestChecks = challenge.objetivos.map(() => false);
+  let customAssets = {};
   let lastWorkspaceSnapshot = null;
   let lastObjectiveSnapshot = null;
   let toastTimer;
+  let previewObjectUrl = null;
+  let previewVisible = true;
+  const previewPreferenceKey = 'tramacode.preview-visible';
+
+  function readPreviewPreference() {
+    try {
+      return window.localStorage.getItem(previewPreferenceKey) !== 'false';
+    } catch (error) {
+      console.warn('No se pudo leer la preferencia de vista previa:', error);
+      return true;
+    }
+  }
+
+  function resizeBlockly(Blockly) {
+    window.requestAnimationFrame(() => {
+      Blockly.svgResize(workspace);
+      window.dispatchEvent(new Event('resize'));
+    });
+  }
+
+  function setPreviewVisible(visible, Blockly, persist) {
+    const toggleButton = document.getElementById('toggle-preview-button');
+    const toggleIcon = document.getElementById('preview-toggle-icon');
+    const toggleLabel = document.getElementById('preview-toggle-label');
+    const previewPanel = document.getElementById('game-preview-panel');
+
+    previewVisible = visible;
+    root.classList.toggle('layout-preview-oculta', !visible);
+    previewPanel.setAttribute('aria-hidden', String(!visible));
+    toggleButton.setAttribute('aria-expanded', String(visible));
+    toggleButton.title = visible
+      ? 'Oculta la vista previa para tener más espacio al armar tus bloques'
+      : 'Muestra tu juego y sigue creando tus bloques';
+    toggleIcon.textContent = visible ? '▣' : '◉';
+    toggleLabel.textContent = visible ? 'Ocultar juego' : 'Ver juego';
+
+    if (persist) {
+      try {
+        window.localStorage.setItem(previewPreferenceKey, String(visible));
+      } catch (error) {
+        console.warn('No se pudo guardar la preferencia de vista previa:', error);
+      }
+    }
+    resizeBlockly(Blockly);
+  }
 
   function waitForBlockly() {
     if (!window.Blockly || !window.TramaGame) {
@@ -349,6 +404,28 @@
       move: { scrollbars: true, drag: true, wheel: true }
     });
 
+    const previewPanel = document.getElementById('game-preview-panel');
+    const previewToggleButton = document.getElementById('toggle-preview-button');
+    previewToggleButton.addEventListener('click', () => {
+      setPreviewVisible(!previewVisible, Blockly, true);
+    });
+    previewToggleButton.addEventListener('keydown', (event) => {
+      if (previewVisible || event.code !== 'Space' || event.repeat) return;
+      event.preventDefault();
+      event.stopPropagation();
+      document.getElementById('run-button').click();
+    });
+    document.getElementById('run-button').addEventListener('click', () => {
+      if (!previewVisible) setPreviewVisible(true, Blockly, true);
+    });
+    root.addEventListener('transitionend', (event) => {
+      if ((event.target === root && event.propertyName === 'grid-template-columns')
+        || (event.target === previewPanel && event.propertyName === 'max-height')) {
+        resizeBlockly(Blockly);
+      }
+    });
+    setPreviewVisible(readPreviewPreference(), Blockly, false);
+
     workspace.addChangeListener((event) => {
       if (event.isUiEvent || restoringWorkspace) return;
       const currentSnapshot = JSON.stringify(BlocklySerialization().save(workspace));
@@ -418,6 +495,11 @@
   }
 
   function updateIncompleteMessage() {
+    if (challenge.id === 0) {
+      feedback.textContent = 'No hay objetivos obligatorios: crea, prueba y guarda tu minijuego.';
+      feedback.classList.add('is-success');
+      return;
+    }
     const pending = challenge.objetivos.filter((_, index) => !latestChecks[index]);
     feedback.textContent = hasRun && pending.length
       ? `Todavía falta: ${pending.join(' · ')}. Puedes seguir editando y probando.`
@@ -448,6 +530,11 @@
         status.textContent = 'Proyecto guardado cargado';
       } else {
         status.textContent = 'Espacio de trabajo vacío';
+      }
+      if (challenge.id === 0) {
+        customAssets = data.assets_base64 || {};
+        window.TramaGame.setCustomAssets(customAssets);
+        renderCustomAssetGallery();
       }
       ensureDefaultVariables();
       lastWorkspaceSnapshot = JSON.stringify(BlocklySerialization().save(workspace));
@@ -543,6 +630,228 @@
     if (!workspace.getVariable('vidas')) workspace.createVariable('vidas');
   }
 
+  function attachCustomAssetHandlers() {
+    const allowed = {
+      'image/png': ['png'],
+      'image/jpeg': ['jpg', 'jpeg'],
+      'image/webp': ['webp'],
+      'image/svg+xml': ['svg'],
+      'image/gif': ['gif']
+    };
+    const modal = document.getElementById('custom-assets-modal');
+    const openButton = document.getElementById('manage-assets-button');
+    const closeButton = document.getElementById('close-assets-modal');
+    const roleSelect = document.getElementById('asset-role');
+    const fileInput = document.getElementById('asset-file');
+    const assignButton = document.getElementById('assign-asset-button');
+    const selectedPreview = document.getElementById('asset-selected-image');
+    const previewPlaceholder = document.getElementById('asset-preview-placeholder');
+
+    function clearSelectedPreview() {
+      if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+      previewObjectUrl = null;
+      selectedPreview.removeAttribute('src');
+      selectedPreview.hidden = true;
+      previewPlaceholder.hidden = false;
+    }
+
+    selectedPreview.addEventListener('error', () => {
+      if (selectedPreview.hidden) return;
+      clearSelectedPreview();
+      fileInput.value = '';
+      window.Swal.fire({
+        icon: 'warning',
+        title: 'No se pudo mostrar la imagen',
+        text: 'El archivo seleccionado no contiene una imagen válida.'
+      });
+    });
+
+    function validateFile(file) {
+      if (file.size > 1048576) {
+        const actualSize = `${(file.size / 1048576).toFixed(2)} MB (${(file.size / 1024).toFixed(1)} KB)`;
+        window.Swal.fire({
+          icon: 'warning',
+          title: 'Imagen demasiado grande',
+          text: `El límite permitido es 1 MB (1048576 bytes). El archivo seleccionado pesa ${actualSize}.`
+        });
+        return false;
+      }
+      const extension = file.name.split('.').pop().toLowerCase();
+      if (!allowed[file.type] || !allowed[file.type].includes(extension)) {
+        window.Swal.fire({
+          icon: 'warning',
+          title: 'Formato de imagen no permitido',
+          text: 'Selecciona una imagen PNG, JPEG, WEBP, SVG o GIF válida.'
+        });
+        return false;
+      }
+      return true;
+    }
+
+    function openModal() {
+      modal.hidden = false;
+      modal.setAttribute('aria-hidden', 'false');
+      document.body.classList.add('asset-modal-open');
+      closeButton.focus();
+    }
+
+    function closeModal() {
+      modal.hidden = true;
+      modal.setAttribute('aria-hidden', 'true');
+      document.body.classList.remove('asset-modal-open');
+      openButton.focus();
+    }
+
+    openButton.addEventListener('click', openModal);
+    closeButton.addEventListener('click', closeModal);
+    modal.addEventListener('click', (event) => {
+      if (event.target === modal) closeModal();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (modal.hidden) return;
+      if (event.key === 'Escape') {
+        closeModal();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const focusable = modal.querySelectorAll('button:not(:disabled), select, input');
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    });
+    fileInput.addEventListener('change', () => {
+      clearSelectedPreview();
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      if (!validateFile(file)) {
+        fileInput.value = '';
+        return;
+      }
+      previewObjectUrl = URL.createObjectURL(file);
+      selectedPreview.src = previewObjectUrl;
+      selectedPreview.hidden = false;
+      previewPlaceholder.hidden = true;
+    });
+    assignButton.addEventListener('click', async () => {
+      const role = roleSelect.value;
+      const file = fileInput.files && fileInput.files[0];
+      if (!role) {
+        await window.Swal.fire({ icon: 'warning', title: 'Selecciona el tipo de recurso', text: 'Elige el rol que tendrá la imagen en tu juego.' });
+        roleSelect.focus();
+        return;
+      }
+      if (!file) {
+        await window.Swal.fire({ icon: 'warning', title: 'Selecciona una imagen', text: 'Elige un archivo de imagen antes de asignar el recurso.' });
+        fileInput.focus();
+        return;
+      }
+      if (!validateFile(file)) return;
+
+      try {
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error('No se pudo leer el archivo de imagen.'));
+          reader.readAsDataURL(file);
+        });
+        if (typeof dataUrl !== 'string') throw new Error('El archivo no produjo una Data URL válida.');
+        await new Promise((resolve, reject) => {
+          const image = new Image();
+          image.onload = () => resolve();
+          image.onerror = () => reject(new Error('El archivo seleccionado no contiene una imagen válida.'));
+          image.src = dataUrl;
+        });
+        customAssets[role] = dataUrl;
+        window.TramaGame.setCustomAssets(customAssets);
+        renderCustomAssetGallery();
+        if (await saveProgress(true)) {
+          showCustomAssetToast('success', `${customAssetLabels[role]} asignado al juego`);
+          fileInput.value = '';
+          clearSelectedPreview();
+        }
+      } catch (error) {
+        await window.Swal.fire({
+          icon: 'warning',
+          title: 'No se pudo asignar la imagen',
+          text: error.message || 'El archivo seleccionado no es una imagen válida.'
+        });
+      }
+    });
+
+    renderCustomAssetGallery();
+  }
+
+  function showCustomAssetToast(icon, title) {
+    window.Swal.fire({
+      toast: true,
+      position: 'top-end',
+      icon,
+      title,
+      showConfirmButton: false,
+      timer: 1800,
+      timerProgressBar: true
+    });
+  }
+
+  function renderCustomAssetGallery() {
+    const gallery = document.getElementById('asset-gallery');
+    const summary = document.getElementById('custom-assets-summary');
+    const count = document.getElementById('asset-modal-count');
+    const loadedAssets = Object.entries(customAssets).filter(([, value]) => typeof value === 'string');
+    const countText = `${loadedAssets.length} / 7 cargados`;
+    count.textContent = countText;
+    summary.replaceChildren();
+    const summaryCount = document.createElement('span');
+    summaryCount.className = 'custom-assets-count';
+    summaryCount.textContent = countText;
+    summary.append(summaryCount);
+    loadedAssets.slice(0, 4).forEach(([key, imageData]) => {
+      const thumbnail = document.createElement('img');
+      thumbnail.className = 'custom-assets-thumbnail';
+      thumbnail.src = imageData;
+      thumbnail.alt = customAssetLabels[key];
+      summary.append(thumbnail);
+    });
+
+    gallery.replaceChildren();
+    if (loadedAssets.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'asset-gallery-empty';
+      empty.textContent = 'Aún no has asignado imágenes. Las figuras predeterminadas seguirán disponibles.';
+      gallery.append(empty);
+      return;
+    }
+    loadedAssets.forEach(([key, imageData]) => {
+      const item = document.createElement('article');
+      item.className = 'asset-gallery-item';
+      const thumbnail = document.createElement('img');
+      thumbnail.className = 'asset-gallery-thumbnail';
+      thumbnail.src = imageData;
+      thumbnail.alt = `Recurso ${customAssetLabels[key]}`;
+      const name = document.createElement('strong');
+      name.textContent = customAssetLabels[key];
+      const removeButton = document.createElement('button');
+      removeButton.className = 'button button-quiet asset-remove-button';
+      removeButton.type = 'button';
+      removeButton.textContent = 'Quitar / Restaurar por defecto';
+      removeButton.addEventListener('click', async () => {
+        delete customAssets[key];
+        window.TramaGame.setCustomAssets(customAssets);
+        renderCustomAssetGallery();
+        if (await saveProgress(true)) showCustomAssetToast('success', `${customAssetLabels[key]} restaurado por defecto`);
+      });
+      item.append(thumbnail, name, removeButton);
+      gallery.append(item);
+    });
+  }
+
   async function saveProgress(manual = false, completed = false) {
     if (!workspace) return;
     status.textContent = 'Guardando…';
@@ -559,6 +868,7 @@
           workspace: BlocklySerialization().save(workspace),
           objetivos: latestChecks,
           completado: completed,
+          ...(challenge.id === 0 ? { assets_base64: customAssets } : {}),
           manual
         })
       });
@@ -575,15 +885,24 @@
         updateNextChallenge(true);
       }
       status.textContent = data.completado ? 'Reto completado y progreso guardado' : 'Progreso guardado';
+      return true;
     } catch (error) {
       console.error('Error guardando el progreso:', error);
       status.textContent = error.message || 'Error al guardar';
+      if (challenge.id === 0 && manual) {
+        window.Swal.fire({
+          icon: 'warning',
+          title: 'No se pudo guardar el proyecto',
+          text: error.message || 'Revisa que las imágenes sean válidas y no superen 1 MB cada una.'
+        });
+      }
       if (completed) {
         completionSaved = false;
         feedback.textContent = 'Se cumplieron los objetivos, pero no se pudo guardar la finalización. Pulsa Guardar o vuelve a probar.';
         feedback.classList.remove('is-success');
         updateNextChallenge(false);
       }
+      return false;
     } finally {
       if (completed) completionSaving = false;
     }
@@ -605,5 +924,6 @@
     saveProgress(true);
   }
 
+  if (challenge.id === 0) attachCustomAssetHandlers();
   waitForBlockly();
 })();

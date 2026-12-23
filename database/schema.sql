@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS progreso_proyectos (
   puntuacion INT UNSIGNED NOT NULL DEFAULT 0,
   completado_en TIMESTAMP NULL DEFAULT NULL,
   guardado_explicito TINYINT(1) NOT NULL DEFAULT 0,
+  assets_json LONGTEXT NULL,
   actualizado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uq_progreso_usuario_reto (usuario_id, reto_id),
@@ -87,6 +88,21 @@ PREPARE add_progreso_porcentaje_stmt FROM @add_progreso_porcentaje;
 EXECUTE add_progreso_porcentaje_stmt;
 DEALLOCATE PREPARE add_progreso_porcentaje_stmt;
 
+SET @has_assets_json = (
+  SELECT COUNT(*) FROM information_schema.columns
+  WHERE table_schema = DATABASE()
+    AND table_name = 'progreso_proyectos'
+    AND column_name = 'assets_json'
+);
+SET @add_assets_json = IF(
+  @has_assets_json = 0,
+  'ALTER TABLE progreso_proyectos ADD COLUMN assets_json LONGTEXT NULL',
+  'SELECT 1'
+);
+PREPARE add_assets_json_stmt FROM @add_assets_json;
+EXECUTE add_assets_json_stmt;
+DEALLOCATE PREPARE add_assets_json_stmt;
+
 UPDATE progreso_proyectos
 SET progreso_porcentaje = 100
 WHERE estado = 'completado' AND progreso_porcentaje < 100;
@@ -129,6 +145,25 @@ VALUES
    JSON_ARRAY('tc_when_key','tc_move','tc_repeat','tc_if','tc_add_points'),
    JSON_OBJECT('logo','assets/retos/reto5/logo.png','fondo','assets/retos/reto5/fondo.png','jugador','assets/retos/reto5/jugador.png','enemigo','assets/retos/reto5/enemigo.png','proyectil','assets/retos/reto5/proyectil.png'),
    5)
+ON DUPLICATE KEY UPDATE
+  titulo = VALUES(titulo),
+  descripcion = VALUES(descripcion),
+  objetivos = VALUES(objetivos),
+  dificultad = VALUES(dificultad),
+  bloques_permitidos = VALUES(bloques_permitidos),
+  imagenes = VALUES(imagenes),
+  orden = VALUES(orden);
+
+INSERT INTO retos
+  (id, titulo, descripcion, objetivos, dificultad, bloques_permitidos, imagenes, orden)
+VALUES
+  (0, 'Proyecto Propio',
+   'Crea el minijuego que imagines con todos los bloques disponibles y tus propios recursos.',
+   JSON_ARRAY(),
+   'Principiante',
+   JSON_ARRAY(),
+   JSON_OBJECT(),
+   0)
 ON DUPLICATE KEY UPDATE
   titulo = VALUES(titulo),
   descripcion = VALUES(descripcion),

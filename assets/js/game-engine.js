@@ -15,7 +15,10 @@
   const heldDirections = new Map();
   const pressedKeys = new Set();
   const images = {};
-  const startPosition = challenge.id === 3 ? { x: 70, y: 70 } : { x: 320, y: 200 };
+  const assetAliases = { coin: 'moneda', wall: 'pared', goal: 'meta' };
+  const startPosition = challenge.id === 0 || challenge.id === 3
+    ? { x: 70, y: 70 }
+    : { x: 320, y: 200 };
   const entities = {
     player: { x: startPosition.x, y: startPosition.y, radius: 17 },
     coin: { x: 145, y: 110, radius: 13 },
@@ -72,11 +75,19 @@
   let loopIterations = 0;
   let nextMenuOptionY = 0;
 
+  function loadImage(name, source) {
+    if (!source) {
+      delete images[name];
+      return;
+    }
+    const image = new Image();
+    image.src = source;
+    images[name] = image;
+  }
+
   for (const [name, path] of Object.entries(challenge.imagenes || {})) {
     if (!path) continue;
-    const image = new Image();
-    image.src = path;
-    images[name] = image;
+    loadImage(name, path);
   }
 
   function sound(frequency = 440, duration = 0.06) {
@@ -400,7 +411,7 @@
   }
 
   function drawImageOrShape(name, x, y, width, height, shape) {
-    const image = images[name];
+    const image = images[name] || images[assetAliases[name]];
     if (image && image.complete && image.naturalWidth) {
       context.drawImage(image, x - width / 2, y - height / 2, width, height);
       return;
@@ -555,12 +566,14 @@
   function draw() {
     context.clearRect(0, 0, canvas.width, canvas.height);
     drawBackground();
-    if (challenge.id === 2 || challenge.id === 5) drawObject('coin');
-    if (challenge.id === 3) { drawObject('wall'); drawObject('goal'); }
-    if (challenge.id === 4 || challenge.id === 5) drawObject('enemy');
+    if (challenge.id === 0 || challenge.id === 2 || challenge.id === 5) drawObject('coin');
+    if (challenge.id === 0 || challenge.id === 3) { drawObject('wall'); drawObject('goal'); }
+    if (challenge.id === 0 || challenge.id === 4 || challenge.id === 5) drawObject('enemy');
     state.projectiles.forEach((projectile) => {
-      context.fillStyle = '#72d9ff';
-      context.beginPath(); context.arc(projectile.x, projectile.y, 6, 0, Math.PI * 2); context.fill();
+      drawImageOrShape('proyectil', projectile.x, projectile.y, 18, 18, () => {
+        context.fillStyle = '#72d9ff';
+        context.beginPath(); context.arc(projectile.x, projectile.y, 6, 0, Math.PI * 2); context.fill();
+      });
     });
     drawPlayer();
     drawHud();
@@ -579,7 +592,7 @@
     const scale = state.speed * delta / Math.hypot(dx, dy);
     const nextX = Math.max(20, Math.min(canvas.width - 20, state.x + dx * scale));
     const nextY = Math.max(20, Math.min(canvas.height - 20, state.y + dy * scale));
-    if (challenge.id === 3 && collisionWith('wall', nextX, nextY)) {
+    if ((challenge.id === 0 || challenge.id === 3) && collisionWith('wall', nextX, nextY)) {
       metrics.wallBlocked = true;
       metrics.wallContact = true;
       notifyObjectives();
@@ -606,7 +619,7 @@
       state.projectiles = state.projectiles.filter((projectile) => {
         projectile.x += projectile.dx * 340 * delta;
         projectile.y += projectile.dy * 340 * delta;
-        if (challenge.id === 5 && Math.hypot(projectile.x - entities.enemy.x, projectile.y - entities.enemy.y) < entities.enemy.radius + 6) {
+        if ((challenge.id === 0 || challenge.id === 5) && Math.hypot(projectile.x - entities.enemy.x, projectile.y - entities.enemy.y) < entities.enemy.radius + 6) {
           state.currentCollision = 'enemy';
           metrics.anyCollision = true;
           changeVariable('puntos', 1);
@@ -687,6 +700,13 @@
     registerObjectiveListener(listener) { objectiveListeners.add(listener); },
     registerRunListener(listener) { runListeners.add(listener); },
     getObjectiveChecks: goalValues,
+    setCustomAssets(assets) {
+      if (challenge.id !== 0 || !assets || typeof assets !== 'object') return;
+      ['fondo', 'jugador', 'moneda', 'pared', 'enemigo', 'meta', 'proyectil'].forEach((name) => {
+        loadImage(name, typeof assets[name] === 'string' ? assets[name] : '');
+      });
+      draw();
+    },
     runCode(code) {
       codeToRun = code;
       if (state.running) {

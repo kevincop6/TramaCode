@@ -32,8 +32,8 @@ if ((int) $upload['error'] !== UPLOAD_ERR_OK) {
 if (strtolower(pathinfo((string) $upload['name'], PATHINFO_EXTENSION)) !== 'json') {
     json_response(['ok' => false, 'error' => 'Solo se permiten archivos con extensión .json.'], 415);
 }
-if ((int) $upload['size'] < 1 || (int) $upload['size'] > 1200000 || !is_uploaded_file((string) $upload['tmp_name'])) {
-    json_response(['ok' => false, 'error' => 'El archivo está vacío, supera el límite de 1.2 MB o no es una carga válida.'], 413);
+if ((int) $upload['size'] < 1 || (int) $upload['size'] > 12000000 || !is_uploaded_file((string) $upload['tmp_name'])) {
+    json_response(['ok' => false, 'error' => 'El archivo está vacío, supera el límite de 12 MB o no es una carga válida.'], 413);
 }
 
 $contents = file_get_contents((string) $upload['tmp_name']);
@@ -241,8 +241,106 @@ if (
     json_response(['ok' => false, 'error' => 'El porcentaje general del respaldo no coincide con sus retos.'], 422);
 }
 
+$emptyWorkspace = (object) [
+    'blocks' => (object) ['languageVersion' => 0, 'blocks' => []],
+    'variables' => [],
+];
+$freeProject = property_exists($backup, 'modo_libre') ? $backup->modo_libre : (object) [
+    'estado' => 'por_empezar',
+    'progreso_porcentaje' => 0,
+    'workspace' => $emptyWorkspace,
+    'assets_base64' => (object) [],
+];
+if (!($freeProject instanceof stdClass)) {
+    json_response(['ok' => false, 'error' => 'El proyecto del Modo Libre debe ser un objeto JSON.'], 422);
+}
+if (property_exists($backup, 'modo_libre') && !property_exists($freeProject, 'assets_base64')) {
+    json_response(['ok' => false, 'error' => 'El respaldo debe incluir assets_base64 para el Modo Libre.'], 422);
+}
+if (
+    !in_array($freeProject->estado ?? null, ['por_empezar', 'en_progreso'], true) ||
+    ($freeProject->progreso_porcentaje ?? null) !== 0 ||
+    !(($freeProject->workspace ?? null) instanceof stdClass)
+) {
+    json_response(['ok' => false, 'error' => 'El proyecto del Modo Libre tiene datos inválidos.'], 422);
+}
+$assetInput = property_exists($freeProject, 'assets_base64')
+    ? $freeProject->assets_base64
+    : (object) [];
+if (!($assetInput instanceof stdClass)) {
+    json_response(['ok' => false, 'error' => 'El diccionario assets_base64 del Modo Libre no es válido.'], 422);
+}
+$freeAssets = validate_image_assets($assetInput);
+if ($freeAssets === null) {
+    json_response([
+        'ok' => false,
+        'error' => 'Una imagen Base64 del Modo Libre no es válida o supera 1 MB decodificado por archivo.',
+    ], 422);
+}
+$freeWorkspace = $freeProject->workspace;
+$freeBlocksValid = isset($freeWorkspace->blocks)
+    && $freeWorkspace->blocks instanceof stdClass
+    && is_array($freeWorkspace->blocks->blocks ?? null);
+$freeVariablesValid = is_array($freeWorkspace->variables ?? null);
+if (
+    (property_exists($freeWorkspace, 'blocks') && !$freeBlocksValid) ||
+    (property_exists($freeWorkspace, 'variables') && !$freeVariablesValid) ||
+    (!$freeBlocksValid && !$freeVariablesValid)
+) {
+    json_response(['ok' => false, 'error' => 'El workspace del Modo Libre contiene una sección inválida.'], 422);
+}
+if ($freeBlocksValid) {
+    $blockCount = 0;
+    $seenBlockIds = [];
+    if (!is_int($freeWorkspace->blocks->languageVersion ?? null)) {
+        json_response(['ok' => false, 'error' => 'La estructura de bloques del Modo Libre no es válida.'], 422);
+    }
+    foreach ($freeWorkspace->blocks->blocks as $block) {
+        if (!$validateBlock($block)) {
+            json_response(['ok' => false, 'error' => 'El Modo Libre contiene un bloque desconocido o mal formado.'], 422);
+        }
+    }
+}
+if ($freeVariablesValid) {
+    $seenVariableIds = [];
+    foreach ($freeWorkspace->variables as $variable) {
+        if (
+            !($variable instanceof stdClass) ||
+            !is_string($variable->name ?? null) ||
+            !is_string($variable->id ?? null) ||
+            $variable->name === '' || $variable->id === '' ||
+            isset($seenVariableIds[$variable->id])
+        ) {
+            json_response(['ok' => false, 'error' => 'El Modo Libre contiene una variable mal formada.'], 422);
+        }
+        $seenVariableIds[$variable->id] = true;
+    }
+}
+try {
+    $freeWorkspaceJson = json_encode(
+        $freeWorkspace,
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
+    );
+    $freeAssetsJson = json_encode(
+        $freeAssets,
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
+    );
+} catch (JsonException $exception) {
+    json_response(['ok' => false, 'error' => 'No se pudo validar el proyecto del Modo Libre.'], 422);
+}
+if (strlen($freeWorkspaceJson) > 200000) {
+    json_response(['ok' => false, 'error' => 'El workspace del Modo Libre supera el límite de 200 KB.'], 413);
+}
+if ($freeProject->estado === 'por_empezar' && (
+    ($freeBlocksValid && count($freeWorkspace->blocks->blocks) > 0) ||
+    count($freeAssets) > 0
+)) {
+    json_response(['ok' => false, 'error' => 'Un Modo Libre por empezar no puede incluir bloques ni imágenes guardados.'], 422);
+}
+
 try {
     $pdo = db_connection();
+    ensure_free_project_challenge($pdo);
     $challengeQuery = $pdo->query('SELECT id, titulo FROM retos WHERE id BETWEEN 1 AND 5');
     $knownChallenges = [];
     foreach ($challengeQuery->fetchAll() as $challenge) {
@@ -250,6 +348,10 @@ try {
     }
     if (count($knownChallenges) !== 5) {
         json_response(['ok' => false, 'error' => 'La base de datos no contiene los cinco retos requeridos.'], 503);
+    }
+    $freeChallenge = $pdo->query('SELECT id FROM retos WHERE id = 0')->fetchColumn();
+    if ($freeChallenge === false) {
+        json_response(['ok' => false, 'error' => 'La base de datos no contiene el proyecto especial del Modo Libre. Ejecuta database/schema.sql.'], 503);
     }
     foreach ($itemsById as $id => $item) {
         if ($item['titulo'] !== $knownChallenges[$id]) {
@@ -263,12 +365,13 @@ try {
     $updateName->execute(['nombre' => $studentName, 'id' => $studentId]);
     $save = $pdo->prepare(
         "INSERT INTO progreso_proyectos
-          (usuario_id, reto_id, workspace, estado, progreso_porcentaje, completado_en, guardado_explicito)
+          (usuario_id, reto_id, workspace, assets_json, estado, progreso_porcentaje, completado_en, guardado_explicito)
          VALUES
-          (:usuario_id, :reto_id, :workspace, :estado, :progreso_porcentaje,
+          (:usuario_id, :reto_id, :workspace, :assets_json, :estado, :progreso_porcentaje,
            IF(:completado = 1, CURRENT_TIMESTAMP, NULL), 1)
          ON DUPLICATE KEY UPDATE
           workspace = VALUES(workspace),
+          assets_json = VALUES(assets_json),
           estado = VALUES(estado),
           progreso_porcentaje = VALUES(progreso_porcentaje),
           completado_en = IF(VALUES(estado) = 'completado', COALESCE(completado_en, CURRENT_TIMESTAMP), NULL),
@@ -291,15 +394,29 @@ try {
             'usuario_id' => $studentId,
             'reto_id' => $item['reto_id'],
             'workspace' => $item['workspace'],
+            'assets_json' => null,
             'estado' => $item['estado'],
             'progreso_porcentaje' => $item['progreso_porcentaje'],
             'completado' => $completed ? 1 : 0,
         ]);
     }
+    if ($freeProject->estado === 'por_empezar') {
+        $remove->execute(['usuario_id' => $studentId, 'reto_id' => 0]);
+    } else {
+        $save->execute([
+            'usuario_id' => $studentId,
+            'reto_id' => 0,
+            'workspace' => $freeWorkspaceJson,
+            'assets_json' => $freeAssetsJson,
+            'estado' => 'en_progreso',
+            'progreso_porcentaje' => 0,
+            'completado' => 0,
+        ]);
+    }
     $pdo->commit();
     $_SESSION['tramacode_flash'] = [
         'type' => 'success',
-        'message' => 'Avance de ' . $studentName . ' importado correctamente. Se actualizaron los cinco retos.',
+        'message' => 'Avance de ' . $studentName . ' importado correctamente. Se actualizaron los cinco retos y el Modo Libre.',
     ];
     json_response(['ok' => true, 'message' => 'Avance importado correctamente.']);
 } catch (PDOException $exception) {
