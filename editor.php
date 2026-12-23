@@ -61,6 +61,26 @@ $reto['id'] = (int) $reto['id'];
 $reto['objetivos'] = json_decode($reto['objetivos'], true) ?: [];
 $reto['bloques_permitidos'] = json_decode($reto['bloques_permitidos'], true) ?: [];
 $reto['imagenes'] = json_decode($reto['imagenes'], true) ?: [];
+if ($retoId === 0) {
+    $exampleContents = file_get_contents(__DIR__ . '/examples/reto-interacciones.json');
+    if ($exampleContents === false) {
+        http_response_code(500);
+        exit('No se pudo leer la configuración del ejemplo de juego.');
+    }
+    try {
+        $example = json_decode($exampleContents, true, 512, JSON_THROW_ON_ERROR);
+    } catch (JsonException $exception) {
+        error_log('TramaCode editor.php: ejemplo JSON inválido: ' . $exception->getMessage());
+        http_response_code(500);
+        exit('La configuración del ejemplo de juego no es válida.');
+    }
+    if (!is_array($example) || !is_array($example['mundo'] ?? null) || !is_array($example['workspace'] ?? null)) {
+        http_response_code(500);
+        exit('La configuración del ejemplo de juego está incompleta.');
+    }
+    $reto['gameplay'] = $example['mundo'];
+    $reto['workspace_ejemplo'] = $example['workspace'];
+}
 $retoJson = json_encode($reto, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE);
 ?>
 <!doctype html>
@@ -93,6 +113,9 @@ $retoJson = json_encode($reto, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSO
         <div><p class="eyebrow">CONSTRUYE TU PROGRAMA</p><h1>Bloques</h1></div>
         <div class="workspace-actions">
           <span class="shortcut-badge">Ctrl Z / Ctrl Y</span>
+          <?php if ($retoId === 0): ?>
+            <button id="load-example-button" class="button button-quiet load-example-button" type="button" disabled title="Carga un minijuego de ejemplo para probar los bloques nuevos">Cargar ejemplo</button>
+          <?php endif; ?>
           <button id="toggle-preview-button" class="button button-quiet preview-toggle-button" type="button" aria-controls="game-preview-panel" aria-expanded="true" title="Oculta la vista previa para tener más espacio al armar tus bloques">
             <span id="preview-toggle-icon" aria-hidden="true">▣</span>
             <span id="preview-toggle-label">Ocultar juego</span>

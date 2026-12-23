@@ -100,6 +100,7 @@ h1, h2, h3, p { margin-top: 0; }
 .shortcut-badge { padding: 6px 8px; border: 1px solid #eceef3; border-radius: 6px; color: #8a8fa1; font-size: 9px; }
 .duplicate-button { min-height: 31px; padding: 0 8px; font-size: 9px; white-space: nowrap; }
 .preview-toggle-button { min-height: 31px; padding: 0 8px; font-size: 9px; white-space: nowrap; }
+.load-example-button { min-height: 31px; padding: 0 8px; font-size: 9px; white-space: nowrap; }
 .editor-toast { position: absolute; z-index: 20; bottom: 45px; left: 50%; max-width: calc(100% - 24px); padding: 10px 14px; transform: translate(-50%, 8px); border: 1px solid #dcd8ff; border-radius: 9px; background: #292644; box-shadow: 0 8px 24px #24213b33; color: white; font-size: 11px; opacity: 0; pointer-events: none; transition: opacity .16s ease, transform .16s ease; }
 .editor-toast.is-visible { transform: translate(-50%, 0); opacity: 1; }
 #blockly-workspace { flex: 1; min-height: 0; overflow: hidden; }
@@ -177,7 +178,7 @@ kbd { margin-left: 2px; padding: 3px 4px; border-radius: 4px; background: #fffff
 .asset-remove-button { min-height: 27px; justify-self: start; padding: 0 8px; font-size: 9px; }
 .objective-check { display: grid; width: 18px; height: 18px; flex: 0 0 18px; place-items: center; border-radius: 50%; background: #f0f1f5; color: #a1a5b3; font-size: 13px; font-weight: 700; }
 .objective-check.is-complete { background: #e1f7ed; color: #1d9a64; }
-.game-score { margin: 15px 0 8px; padding: 8px 10px; border-radius: 7px; background: #f5f6fb; color: #545b75; font-size: 10px; font-weight: 700; }
+.game-score { margin: 15px 0 8px; padding: 8px 10px; border-radius: 7px; background: #f5f6fb; color: #545b75; font-size: 10px; font-weight: 700; line-height: 1.5; }
 .objective-feedback { margin: 4px 0 12px; padding: 9px 10px; border: 1px solid #f1dfb8; border-radius: 8px; background: #fffaf0; color: #80621f; font-size: 10px; line-height: 1.5; }
 .objective-feedback.is-success { border-color: #bcebd4; background: #edfbf4; color: #18764d; }
 .mission-tip { display: flex; gap: 9px; margin-top: 21px; padding: 11px; border-radius: 8px; background: #f6f5ff; color: #786ce0; }

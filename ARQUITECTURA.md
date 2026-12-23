@@ -15,8 +15,9 @@ Libre también personaliza siete ranuras de imagen con recursos propios.
   expuestos por el motor; sus bucles tienen un máximo de iteraciones.
 - El Canvas actualiza el estado con `requestAnimationFrame`. Web Audio produce
   sonidos sintéticos sin archivos ni dependencias adicionales.
-- La paleta es completa e idéntica en los cinco retos. Un proyecto nuevo empieza
-  vacío; solo se restaura un workspace marcado como guardado explícitamente.
+- La paleta completa de Blockly está disponible en los cinco retos y en el Modo
+  Libre. Un proyecto nuevo empieza vacío; solo se restaura un workspace marcado
+  como guardado explícitamente.
 - SweetAlert2 presenta las validaciones y resultados de importación. Cada
   imagen personalizada tiene un máximo de 1 MiB (1048576 bytes).
 - URL de desarrollo: `http://localhost/tramacode/`. En XAMPP, coloque el
@@ -41,6 +42,8 @@ Libre también personaliza siete ranuras de imagen con recursos propios.
 ├── assets/js/game-engine.js  Canvas, teclado, audio y ciclo de juego
 ├── assets/js/blockly-init.js Bloques permitidos, generadores y persistencia
 ├── assets/retos/retoX/       Imágenes de cada reto; el motor usa fallback
+├── examples/reto-interacciones.json
+│                             Mundo y workspace demostrativos para Modo Libre
 └── database/schema.sql       Base de datos, tablas y retos iniciales
 ```
 
@@ -174,6 +177,50 @@ bases de datos y tablas, y PHP necesita permiso de escritura en `config`.
   en español. El botón **Duplicar seleccionado** serializa el bloque elegido
   junto con sus bloques internos, reasigna sus identificadores y lo coloca 30
   píxeles abajo y a la derecha; si no hay selección, muestra un aviso breve.
+
+### Interacciones de entidades
+
+Las categorías **Economía y recursos**, **Acciones con teclas**, **Bucles y
+comportamiento enemigo** y **Vidas, munición y HUD** complementan los bloques
+comunes. Están disponibles en todos los retos y en el Modo Libre:
+
+- **Economía:** crear spawners periódicos de monedas en posiciones aleatorias o
+  fijas, fijar/cambiar `monedas` y ejecutar ramas según si alcanza el costo.
+  Los bloques de disparo y pared comprueban y descuentan su costo antes de
+  crear la entidad.
+- **Teclas y mundo:** acciones ligadas a `KeyboardEvent.code` (incluido clic
+  izquierdo) con enfriamiento para evitar activaciones repetidas; crear
+  proyectiles dirigidos o paredes con vida y paredes temporales. Los
+  proyectiles conservan su `origen` (`jugador` o `enemigo`) y las paredes
+  guardan `creado_por`, vida y expiración cuando aplica.
+- **Movimiento y contactos:** apuntar hacia una entidad, avanzar, patrullar
+  entre límites X, rebotar con paredes o bordes, reaccionar al tocar una entidad
+  concreta, consultar el sensor de contacto y eliminar el objeto propio o el
+  tocado. Los contactos distinguen proyectiles del jugador y del enemigo.
+- **Estado e interfaz:** `vidas`, `municion`, `municion_max`, `monedas` y
+  `recargando` viven en cada instancia de actor; los bloques permiten ajustar
+  las estadísticas, mostrarlas en el HUD o sobre el actor, y mostrar estados
+  temporales como «Recargando...» o «Sin monedas».
+- **Comportamiento enemigo:** rutinas periódicas para atacar, cubrirse, avanzar,
+  retroceder o patrullar; recargar munición tras esperar; y levantar una pared
+  al detectar un proyectil del jugador cercano. También puede ejecutar bloques
+  conectados al comportamiento para componer acciones.
+- **Resultado de partida:** ganar, ir al siguiente reto, perder o reiniciar el
+  nivel desde los bloques.
+
+El motor aplica límites de ejecución y de entidades: hasta 100 iteraciones en
+bucles síncronos, 500 acciones por ejecución, 20 spawners, 30 monedas activas,
+50 paredes y 100 proyectiles. Al alcanzar un límite no crea más instancias.
+Los bloques nuevos y sus generadores están implementados en
+`assets/js/blockly-init.js`; sus helpers controlados y el ciclo de vida están
+en `assets/js/game-engine.js`. `api/importar.php` valida la lista de tipos de
+bloque aceptados al restaurar un workspace.
+
+En `editor.php?reto=libre`, el botón **Cargar ejemplo** solicita confirmación
+mediante SweetAlert2 y carga `examples/reto-interacciones.json`: configura
+jugador, monedas, paredes, enemigo y meta, y restaura el workspace de muestra.
+No se carga automáticamente, por lo que un proyecto nuevo conserva su espacio
+de trabajo vacío.
 
 ### Verificación de objetivos
 

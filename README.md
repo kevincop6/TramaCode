@@ -24,8 +24,10 @@ Las imágenes se guardan como Data URL Base64 en el proyecto. Se aceptan PNG, JP
 
 ### Editor de bloques
 
-- Usa **Blockly** con las categorías disponibles en todos los retos y en el Modo Libre: Inicio / Fin, Eventos, Movimiento y acciones, Condicionales y lógica, Variables, Matemáticas, Bucles, Mensajes y diálogos, y Menús interactivos.
-- Incluye movimiento, colisiones, condiciones, variables, operaciones matemáticas (`+`, `−`, `×`, `÷`), bucles, mensajes, diálogos dinámicos sobre personajes y menús con opciones.
+- Usa **Blockly** con la paleta completa en todos los retos y en el Modo Libre: Inicio / Fin, Eventos, Movimiento y acciones, Economía y recursos, Condicionales y lógica, Variables, Matemáticas, Bucles y comportamiento enemigo, Acciones con teclas, Vidas, munición y HUD, Mensajes y diálogos, y Menús interactivos.
+- Incluye generación temporizada de monedas, economía con costos, disparos y paredes activados por teclas, colisiones filtradas por origen, entidades con vidas y munición, patrullaje y rebote, rutinas de enemigo, recarga, HUD, victoria, derrota y reinicio.
+- El motor admite spawners y cantidades acotadas de monedas, proyectiles y paredes para evitar que una partida cree objetos sin límite. El ejemplo interactivo **Cargar ejemplo** en Modo Libre instala un nivel demostrativo con jugador, enemigo, meta, monedas, paredes, proyectiles y sus bloques de lógica.
+- También incluye condiciones, variables, operaciones matemáticas (`+`, `−`, `×`, `÷`), bucles, mensajes, diálogos dinámicos sobre personajes y menús con opciones.
 - Los proyectos nuevos comienzan con el área de trabajo vacía; si existe un avance guardado, se restaura.
 - El botón **Duplicar seleccionado** copia bloques y su contenido; también está disponible desde el menú contextual de Blockly.
 - **Ver código JavaScript** muestra el código generado a partir de los bloques.
@@ -115,6 +117,8 @@ TramaCode/
 │       ├── reto3/
 │       ├── reto4/
 │       └── reto5/
+├── examples/
+│   └── reto-interacciones.json  Nivel demostrativo para el Modo Libre
 ├── config/
 │   ├── db.php
 │   └── installation.php  # Generado por el instalador; no se versiona

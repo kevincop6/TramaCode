@@ -16,17 +16,36 @@
   const pressedKeys = new Set();
   const images = {};
   const assetAliases = { coin: 'moneda', wall: 'pared', goal: 'meta' };
-  const startPosition = challenge.id === 0 || challenge.id === 3
+  const initialWorld = challenge.gameplay && typeof challenge.gameplay === 'object'
+    ? challenge.gameplay
+    : {};
+  const configuredPoint = (value, fallback) => ({
+    x: value && value.x !== undefined && value.x !== null && Number.isFinite(Number(value.x))
+      ? Math.max(20, Math.min(canvas.width - 20, Number(value.x)))
+      : fallback.x,
+    y: value && value.y !== undefined && value.y !== null && Number.isFinite(Number(value.y))
+      ? Math.max(20, Math.min(canvas.height - 20, Number(value.y)))
+      : fallback.y
+  });
+  const startPosition = configuredPoint(initialWorld.player, challenge.id === 0 || challenge.id === 3
     ? { x: 70, y: 70 }
-    : { x: 320, y: 200 };
+    : { x: 320, y: 200 });
+  const configuredCoin = Array.isArray(initialWorld.coins) ? initialWorld.coins[0] : null;
+  const configuredWall = Array.isArray(initialWorld.walls) ? initialWorld.walls[0] : null;
+  const configuredEnemy = Array.isArray(initialWorld.enemies) ? initialWorld.enemies[0] : null;
+  const configuredGoal = initialWorld.goal && typeof initialWorld.goal === 'object' ? initialWorld.goal : null;
+  const coinPoint = configuredPoint(configuredCoin, { x: 145, y: 110 });
+  const wallPoint = configuredPoint(configuredWall, { x: 320, y: 205 });
+  const enemyPoint = configuredPoint(configuredEnemy, { x: 475, y: 140 });
+  const goalPoint = configuredPoint(configuredGoal, { x: 555, y: 325 });
   const entities = {
     player: { x: startPosition.x, y: startPosition.y, radius: 17 },
-    coin: { x: 145, y: 110, radius: 13 },
-    wall: { x: 320, y: 205, width: 110, height: 22 },
-    goal: { x: 555, y: 325, radius: 18 },
-    enemy: { x: 475, y: 140, radius: 17 }
+    coin: { ...coinPoint, radius: Number(configuredCoin && configuredCoin.radius) || 13 },
+    wall: { ...wallPoint, width: Number(configuredWall && configuredWall.width) || 110, height: Number(configuredWall && configuredWall.height) || 22 },
+    goal: { ...goalPoint, radius: Number(configuredGoal && configuredGoal.radius) || 18 },
+    enemy: { ...enemyPoint, radius: Number(configuredEnemy && configuredEnemy.radius) || 17 }
   };
-  const variables = { puntos: 0, vidas: 3 };
+  const variables = { puntos: 0, vidas: 3, monedas: 0, municion: 6, municion_max: 6 };
   const metrics = {
     keyTriggered: false,
     directionsMoved: new Set(),
@@ -64,6 +83,24 @@
     currentEventKey: null,
     currentCollision: null
   };
+  let currentActor;
+  let currentTouched = null;
+  let nextActorId = 0;
+  const worldObjects = {
+    player: [],
+    coin: [],
+    wall: [],
+    goal: [],
+    enemy: [],
+    projectile: state.projectiles
+  };
+  const touchHandlers = new Map();
+  const activeContacts = new Set();
+  const coinSpawners = [];
+  const enemyRoutines = [];
+  const enemyDefenses = [];
+  const hudWidgets = new Map();
+  let frameWallContact = null;
   const startHandlers = [];
   const tickHandlers = [];
   const menuHandlers = new Map();
@@ -74,6 +111,79 @@
   let codeToRun = '';
   let loopIterations = 0;
   let nextMenuOptionY = 0;
+
+  function decorateActor(kind, actor, isSpawned = false) {
+    actor.id = `tc-${kind}-${++nextActorId}`;
+    actor.kind = kind;
+    actor.isSpawned = isSpawned;
+    actor.active = true;
+    actor.directionX = Number(actor.directionX) || 1;
+    actor.directionY = Number(actor.directionY) || 0;
+    actor.speed = Number(actor.speed) || (kind === 'enemy' ? 100 : 210);
+    actor.vidas = Number.isFinite(Number(actor.vidas)) ? Number(actor.vidas) : (kind === 'enemy' ? 2 : 3);
+    actor.maxVidas = Number.isFinite(Number(actor.maxVidas)) ? Number(actor.maxVidas) : actor.vidas;
+    actor.municion_max = Number.isFinite(Number(actor.municion_max)) ? Number(actor.municion_max) : 6;
+    actor.municion = Number.isFinite(Number(actor.municion)) ? Number(actor.municion) : actor.municion_max;
+    actor.monedas = Number.isFinite(Number(actor.monedas)) ? Number(actor.monedas) : 0;
+    actor.recargando = false;
+    actor.origen = actor.origen || '';
+    actor.creado_por = actor.creado_por || '';
+    actor.cooldown = {};
+    actor.patrol = null;
+    actor.bounce = 'both';
+    actor.status = '';
+    actor.statusUntil = 0;
+    actor.reloadAt = 0;
+    actor.defenseAt = 0;
+    actor.contactDamageAt = 0;
+    if (kind === 'wall') {
+      actor.vida = Number.isFinite(Number(actor.vida)) ? Number(actor.vida) : 3;
+      actor.maxVida = Number.isFinite(Number(actor.maxVida)) ? Number(actor.maxVida) : actor.vida;
+      actor.expiresAt = Number(actor.expiresAt) || 0;
+    }
+    return actor;
+  }
+
+  function addWorldActor(kind, config = {}, isSpawned = true) {
+    if (!config || typeof config !== 'object') config = {};
+    const point = configuredPoint(config, { x: canvas.width / 2, y: canvas.height / 2 });
+    const actor = decorateActor(kind, {
+      ...config,
+      x: point.x,
+      y: point.y,
+      radius: Number(config.radius) || (kind === 'coin' ? 13 : 17),
+      width: Number(config.width) || (kind === 'wall' ? 80 : 34),
+      height: Number(config.height) || (kind === 'wall' ? 20 : 34)
+    }, isSpawned);
+    worldObjects[kind].push(actor);
+    return actor;
+  }
+
+  for (const kind of ['player', 'coin', 'wall', 'goal', 'enemy']) {
+    entities[kind] = decorateActor(kind, entities[kind], false);
+    worldObjects[kind].push(entities[kind]);
+  }
+  const initialActors = [
+    [entities.player, initialWorld.player],
+    [entities.coin, configuredCoin],
+    [entities.wall, configuredWall],
+    [entities.goal, configuredGoal],
+    [entities.enemy, configuredEnemy]
+  ];
+  for (const [actor, config] of initialActors) {
+    if (!config || typeof config !== 'object') continue;
+    for (const property of ['vidas', 'municion', 'municion_max', 'monedas', 'vida', 'speed']) {
+      if (Number.isFinite(Number(config[property]))) actor[property] = Number(config[property]);
+    }
+  }
+  variables.vidas = entities.player.vidas;
+  variables.monedas = entities.player.monedas;
+  variables.municion = entities.player.municion;
+  variables.municion_max = entities.player.municion_max;
+  currentActor = entities.player;
+  if (Array.isArray(initialWorld.coins)) initialWorld.coins.slice(1, 21).forEach((item) => addWorldActor('coin', item, false));
+  if (Array.isArray(initialWorld.walls)) initialWorld.walls.slice(1, 21).forEach((item) => addWorldActor('wall', item, false));
+  if (Array.isArray(initialWorld.enemies)) initialWorld.enemies.slice(1, 10).forEach((item) => addWorldActor('enemy', item, false));
 
   function loadImage(name, source) {
     if (!source) {
@@ -176,41 +286,581 @@
     });
   }
 
+  function normalizedKind(kind) {
+    return assetAliases[kind] ? kind : kind;
+  }
+
+  function actorsForTarget(target) {
+    if (target === 'projectile-player') return state.projectiles.filter((item) => item.active && item.origen === 'jugador');
+    if (target === 'projectile-enemy') return state.projectiles.filter((item) => item.active && item.origen === 'enemigo');
+    const kind = normalizedKind(target);
+    return worldObjects[kind] || [];
+  }
+
+  function actorPosition(actor) {
+    if (typeof actor === 'string') {
+      if (actor === 'player') return { x: state.x, y: state.y };
+      return (worldObjects[actor] || []).find((item) => item.active !== false) || null;
+    }
+    return actor === entities.player ? { x: state.x, y: state.y } : actor;
+  }
+
+  function overlaps(first, second) {
+    if (!first || !second || first.active === false || second.active === false) return false;
+    const firstPosition = actorPosition(first);
+    const secondPosition = actorPosition(second);
+    if (first.kind === 'wall' || second.kind === 'wall') {
+      const wall = first.kind === 'wall' ? first : second;
+      const circle = wall === first ? second : first;
+      const position = actorPosition(circle);
+      const radius = Number(circle.radius) || 8;
+      const nearestX = Math.max(wall.x - wall.width / 2, Math.min(position.x, wall.x + wall.width / 2));
+      const nearestY = Math.max(wall.y - wall.height / 2, Math.min(position.y, wall.y + wall.height / 2));
+      return Math.hypot(position.x - nearestX, position.y - nearestY) < radius;
+    }
+    return Math.hypot(firstPosition.x - secondPosition.x, firstPosition.y - secondPosition.y)
+      < (Number(first.radius) || 8) + (Number(second.radius) || 8);
+  }
+
+  function withActor(actor, callback, touched = null) {
+    const previousActor = currentActor;
+    const previousTouched = currentTouched;
+    currentActor = actor || entities.player;
+    currentTouched = touched;
+    try {
+      return callback();
+    } finally {
+      currentActor = previousActor;
+      currentTouched = previousTouched;
+    }
+  }
+
   function collisionWith(target, x = state.x, y = state.y) {
-    const entity = entities[target];
-    if (!entity) return false;
-    if (target === 'wall') {
-      const hit = x + 17 > entity.x - entity.width / 2 &&
-        x - 17 < entity.x + entity.width / 2 &&
-        y + 17 > entity.y - entity.height / 2 &&
-        y - 17 < entity.y + entity.height / 2;
-      if (hit && state.running) metrics.anyCollision = true;
-      return hit;
-    }
-    const hit = Math.hypot(x - entity.x, y - entity.y) < entity.radius + 17;
-    if (hit && state.running) {
-      state.currentCollision = target;
+    const targetKind = normalizedKind(target);
+    const point = { kind: 'player', active: true, x, y, radius: 17 };
+    const hitEntity = actorsForTarget(targetKind).find((entity) => entity.active !== false && entity !== entities.player && overlaps(point, entity));
+    if (!hitEntity) return false;
+    currentTouched = hitEntity;
+    if (state.running) {
+      state.currentCollision = targetKind;
       metrics.anyCollision = true;
-      if (target === 'coin') metrics.coinCollision = true;
-      if (target === 'goal') metrics.goalReached = true;
+      if (targetKind === 'coin') metrics.coinCollision = true;
+      if (targetKind === 'goal') metrics.goalReached = true;
     }
-    return hit;
+    return true;
   }
 
   function touching(target) {
-    const hit = target === 'wall' ? collisionWith(target) || metrics.wallContact : collisionWith(target);
-    if (target === 'wall' && hit && state.running) metrics.wallChecked = true;
-    return hit;
+    const kind = normalizedKind(target);
+    const current = currentActor || entities.player;
+    const hitEntity = actorsForTarget(kind).find((entity) => entity !== current && overlaps(current, entity));
+    const hit = Boolean(hitEntity);
+    if (hitEntity) {
+      currentTouched = hitEntity;
+      if (current === entities.player && state.running) {
+        state.currentCollision = kind;
+        metrics.anyCollision = true;
+        if (kind === 'coin') metrics.coinCollision = true;
+        if (kind === 'goal') metrics.goalReached = true;
+      }
+    } else if (kind === 'wall' && current === entities.player) {
+      currentTouched = null;
+    }
+    const wallHit = kind === 'wall' && (hit || (current === entities.player && metrics.wallContact));
+    if (kind === 'wall' && wallHit && state.running) metrics.wallChecked = true;
+    return wallHit;
   }
 
   function ifTouching(target, callback) {
     if (touching(target)) callback();
   }
 
+  function resolveActor(actorName = 'self') {
+    if (actorName === 'self') return currentActor || entities.player;
+    const list = worldObjects[actorName];
+    return list && list.find((actor) => actor.active !== false) || null;
+  }
+
+  function readStat(name, actor = currentActor || entities.player) {
+    if (!actor) return 0;
+    if (name === 'puntos') return variables.puntos;
+    return Number(actor[name]) || 0;
+  }
+
+  function setStat(name, value, actor = currentActor || entities.player) {
+    const numeric = Number(value);
+    if (!actor || !Number.isFinite(numeric)) return;
+    const previousValue = Number(actor[name]) || 0;
+    const normalized = name === 'municion' || name === 'municion_max' || name === 'monedas' || name === 'vidas'
+      ? Math.max(0, Math.min(9999, numeric))
+      : numeric;
+    if (name === 'puntos') {
+      setVariable('puntos', normalized);
+      return;
+    }
+    if (!['monedas', 'vidas', 'municion', 'municion_max'].includes(name)) return;
+    actor[name] = normalized;
+    if (name === 'municion_max') {
+      actor.municion = Math.min(actor.municion, normalized);
+      if (actor === entities.player) variables.municion = actor.municion;
+    }
+    if (actor === entities.player) variables[name] = actor[name];
+    if (name === 'vidas' && actor === entities.player && normalized < previousValue && state.currentCollision === 'enemy') {
+      metrics.lostLife = true;
+    }
+    if (name === 'vidas' && normalized <= 0 && state.running) {
+      if (actor.kind === 'enemy') finishGame('win');
+      else if (actor.kind === 'player') endGame('game_over');
+    }
+    updateHud();
+    notifyObjectives();
+  }
+
+  function changeStat(name, amount) {
+    setStat(name, readStat(name) + Number(amount || 0));
+  }
+
+  function trySpend(actor, amount) {
+    const cost = Math.max(0, Number(amount) || 0);
+    if (readStat('monedas', actor) < cost) {
+      withActor(actor, () => showActorStatus('Monedas insuficientes', 'self', 2));
+      sound(180, 0.08);
+      return false;
+    }
+    setStat('monedas', readStat('monedas', actor) - cost, actor);
+    return true;
+  }
+
+  function ifCurrencyAtLeast(cost, whenEnough, whenNotEnough) {
+    const player = entities.player;
+    if (readStat('monedas', player) >= Math.max(0, Number(cost) || 0)) {
+      withActor(player, whenEnough);
+      return true;
+    }
+    withActor(player, () => showActorStatus('Monedas insuficientes', 'self', 2));
+    if (typeof whenNotEnough === 'function') withActor(player, whenNotEnough);
+    return false;
+  }
+
+  function cooldownReady(name, milliseconds = 350) {
+    const actor = currentActor || entities.player;
+    const now = performance.now();
+    const nextAllowed = Number(actor.cooldown[name]) || 0;
+    if (now < nextAllowed) return false;
+    actor.cooldown[name] = now + Math.max(0, Number(milliseconds) || 0);
+    return true;
+  }
+
+  function registerCoinSpawner(seconds, position, x, y) {
+    if (coinSpawners.length >= 20) {
+      showMessage('El juego ya tiene el máximo de generadores de monedas.');
+      return;
+    }
+    coinSpawners.push({
+      interval: Math.max(200, Math.min(120000, Number(seconds) * 1000 || 3000)),
+      position,
+      x: Math.max(0, Math.min(canvas.width, Number(x) || 0)),
+      y: Math.max(0, Math.min(canvas.height, Number(y) || 0)),
+      nextAt: 0
+    });
+  }
+
+  function updateCoinSpawners(now) {
+    for (const spawner of coinSpawners) {
+      if (!spawner.nextAt) spawner.nextAt = now + spawner.interval;
+      if (now < spawner.nextAt || worldObjects.coin.filter((coin) => coin.active !== false).length >= 30) continue;
+      const location = spawner.position === 'random'
+        ? { x: randomInt(28, canvas.width - 28), y: randomInt(28, canvas.height - 28) }
+        : { x: spawner.x, y: spawner.y };
+      addWorldActor('coin', { ...location, radius: 13, monedas: 1 });
+      spawner.nextAt = now + spawner.interval;
+    }
+  }
+
+  function directionFor(actor) {
+    return { x: Number(actor.directionX) || 1, y: Number(actor.directionY) || 0 };
+  }
+
+  function aimToward(targetName) {
+    const actor = currentActor || entities.player;
+    const target = resolveActor(targetName);
+    if (!target || target === actor) return;
+    const position = actorPosition(actor);
+    const dx = target.x - position.x;
+    const dy = target.y - position.y;
+    const length = Math.hypot(dx, dy) || 1;
+    actor.directionX = dx / length;
+    actor.directionY = dy / length;
+  }
+
+  function advanceActor(steps) {
+    const actor = currentActor || entities.player;
+    const position = actorPosition(actor);
+    const direction = directionFor(actor);
+    const distance = Math.max(0, Math.min(2000, Number(steps) || 0)) * 4;
+    const rawX = position.x + direction.x * distance;
+    const rawY = position.y + direction.y * distance;
+    if ((rawX < 18 || rawX > canvas.width - 18) && ['edge', 'both'].includes(actor.bounce)) actor.directionX *= -1;
+    if ((rawY < 18 || rawY > canvas.height - 18) && ['edge', 'both'].includes(actor.bounce)) actor.directionY *= -1;
+    const next = {
+      x: Math.max(18, Math.min(canvas.width - 18, rawX)),
+      y: Math.max(18, Math.min(canvas.height - 18, rawY))
+    };
+    const wall = worldObjects.wall.find((item) => item.active !== false && overlaps(
+      { kind: actor.kind, active: true, x: next.x, y: next.y, radius: actor.radius || 17 },
+      item
+    ));
+    if (wall) {
+      if (['wall', 'both'].includes(actor.bounce)) {
+        actor.directionX *= -1;
+        actor.directionY *= -1;
+      }
+      return;
+    }
+    actor.x = next.x;
+    actor.y = next.y;
+    if (actor === entities.player) {
+      state.x = next.x;
+      state.y = next.y;
+      metrics.moved = true;
+    }
+  }
+
+  function setPatrol(minX, maxX) {
+    const actor = currentActor || entities.player;
+    actor.patrol = {
+      minX: Math.max(18, Math.min(canvas.width - 18, Math.min(Number(minX) || 0, Number(maxX) || canvas.width))),
+      maxX: Math.max(18, Math.min(canvas.width - 18, Math.max(Number(minX) || 0, Number(maxX) || canvas.width)))
+    };
+    if (actor.directionX === 0) actor.directionX = 1;
+  }
+
+  function setBounce(surface) {
+    const actor = currentActor || entities.player;
+    actor.bounce = surface === 'wall' || surface === 'edge' ? surface : 'both';
+  }
+
+  function registerTouch(target, callback) {
+    const handlers = touchHandlers.get(target) || [];
+    handlers.push(callback);
+    touchHandlers.set(target, handlers);
+  }
+
+  function isTouching(target) {
+    const actor = currentActor || entities.player;
+    return actorsForTarget(target).some((other) => other !== actor && overlaps(actor, other));
+  }
+
+  function dispatchTouch(target, actor, touched) {
+    const handlers = touchHandlers.get(target) || [];
+    handlers.forEach((handler) => withActor(actor, () => executeSafely(handler), touched));
+  }
+
+  function processContacts() {
+    const contacts = new Set();
+    const player = entities.player;
+    if (frameWallContact) {
+      const key = `${player.id}:${frameWallContact.id}`;
+      contacts.add(key);
+      state.currentCollision = 'wall';
+      currentTouched = frameWallContact;
+      metrics.anyCollision = true;
+      metrics.wallChecked = true;
+      metrics.wallContact = true;
+      if (!activeContacts.has(key)) {
+        dispatchTouch('wall', player, frameWallContact);
+        dispatchTouch('player', player, frameWallContact);
+      }
+    }
+    frameWallContact = null;
+    const collidableKinds = ['coin', 'wall', 'enemy', 'goal'];
+    for (const kind of collidableKinds) {
+      for (const other of worldObjects[kind]) {
+        if (other.active === false || !overlaps(player, other)) continue;
+        const key = `${player.id}:${other.id}`;
+        contacts.add(key);
+        currentTouched = other;
+        state.currentCollision = kind;
+        metrics.anyCollision = true;
+        if (kind === 'coin') metrics.coinCollision = true;
+        if (kind === 'goal') metrics.goalReached = true;
+        if (!activeContacts.has(key)) {
+          dispatchTouch(kind, player, other);
+          dispatchTouch('player', player, other);
+        }
+        if (kind === 'goal' && challenge.id === 0 && state.running) finishGame('win');
+        if (kind === 'enemy' && performance.now() >= player.contactDamageAt) {
+          player.contactDamageAt = performance.now() + 700;
+          setStat('vidas', readStat('vidas', player) - 1, player);
+        }
+      }
+    }
+    for (const projectile of state.projectiles) {
+      if (projectile.active === false) continue;
+      const targets = projectile.origen === 'jugador'
+        ? worldObjects.enemy.filter((actor) => actor.active !== false)
+        : [player];
+      for (const target of targets) {
+        if (!overlaps(projectile, target)) continue;
+        const key = `${projectile.id}:${target.id}`;
+        contacts.add(key);
+        state.currentCollision = target.kind;
+        metrics.anyCollision = true;
+        currentTouched = projectile;
+        dispatchTouch(target.kind, target, projectile);
+        dispatchTouch(projectile.origen === 'jugador' ? 'projectile-player' : 'projectile-enemy', target, projectile);
+        if (target.kind === 'enemy') {
+          if (challenge.id === 5 && projectile.origen === 'jugador') {
+            state.currentCollision = 'enemy';
+            changeVariable('puntos', 1);
+            respawnRandom('enemy');
+            sound(760, 0.08);
+          } else {
+            setStat('vidas', readStat('vidas', target) - 1, target);
+            if (target.vidas > 0) target.status = `${target.vidas} vida(s)`;
+          }
+        } else {
+          setStat('vidas', readStat('vidas', target) - 1, target);
+        }
+        projectile.active = false;
+        break;
+      }
+      const wall = projectile.active !== false
+        ? worldObjects.wall.find((item) => item.active !== false && overlaps(projectile, item))
+        : null;
+      if (wall) {
+        dispatchTouch('wall', wall, projectile);
+        dispatchTouch(projectile.origen === 'jugador' ? 'projectile-player' : 'projectile-enemy', wall, projectile);
+        wall.vida = Math.max(0, wall.vida - 1);
+        if (wall.vida <= 0) wall.active = false;
+        projectile.active = false;
+      }
+    }
+    activeContacts.clear();
+    contacts.forEach((key) => activeContacts.add(key));
+  }
+
+  function removeObject(which) {
+    const actor = which === 'touched' ? currentTouched : currentActor;
+    if (!actor || actor === entities.player) {
+      showMessage('No se puede eliminar al jugador.');
+      return;
+    }
+    actor.active = false;
+  }
+
+  function displayStat(stat, actorName, position) {
+    const key = `${stat}:${actorName}:${position}`;
+    hudWidgets.set(key, { stat, actorName, position });
+  }
+
+  function showActorStatus(text, actorName = 'self', seconds = 2) {
+    const actor = resolveActor(actorName);
+    if (!actor) return;
+    actor.status = String(text).slice(0, 60);
+    actor.statusUntil = performance.now() + Math.max(0.2, Math.min(60, Number(seconds) || 2)) * 1000;
+  }
+
+  function reloadAmmo(maximum, seconds) {
+    const actor = currentActor || entities.player;
+    if (actor.recargando) return;
+    actor.municion_max = Math.max(1, Math.min(99, Number(maximum) || actor.municion_max));
+    actor.recargando = true;
+    actor.reloadAt = performance.now() + Math.max(0.2, Math.min(60, Number(seconds) || 2)) * 1000;
+    showActorStatus('Recargando...', 'self', Number(seconds) || 2);
+  }
+
+  function shootProjectile(kind, directionName, speed, cost = 0, actor = currentActor || entities.player) {
+    if (actor.municion <= 0) {
+      withActor(actor, () => showActorStatus('Sin munición', 'self', 1.5));
+      return false;
+    }
+    if (state.projectiles.length >= 100) {
+      withActor(actor, () => showActorStatus('Hay demasiados proyectiles en pantalla', 'self', 1.5));
+      return false;
+    }
+    if (!trySpend(actor, cost)) return false;
+    actor.municion -= 1;
+    if (actor === entities.player) variables.municion = actor.municion;
+    const direction = directionName === 'target'
+      ? (() => {
+        const target = worldObjects.enemy.find((item) => item.active !== false) || entities.goal;
+        const dx = target.x - actor.x;
+        const dy = target.y - actor.y;
+        const length = Math.hypot(dx, dy) || 1;
+        return { x: dx / length, y: dy / length };
+      })()
+      : ({ right: { x: 1, y: 0 }, left: { x: -1, y: 0 }, up: { x: 0, y: -1 }, down: { x: 0, y: 1 } }[directionName] || directionFor(actor));
+    const projectile = {
+      ...actorPosition(actor),
+      id: `tc-projectile-${++nextActorId}`,
+      kind: 'projectile',
+      radius: 6,
+      dx: direction.x,
+      dy: direction.y,
+      speed: Math.max(20, Math.min(1200, Number(speed) || 360)),
+      origen: actor.kind === 'enemy' ? 'enemigo' : 'jugador',
+      ownerId: actor.id,
+      image: kind || 'proyectil',
+      active: true
+    };
+    projectile.x += direction.x * ((Number(actor.radius) || 17) + 8);
+    projectile.y += direction.y * ((Number(actor.radius) || 17) + 8);
+    state.projectiles.push(projectile);
+    if (actor.kind === 'player' && state.running) metrics.projectileFired = true;
+    sound(actor.kind === 'enemy' ? 240 : 540, 0.05);
+    notifyObjectives();
+    return true;
+  }
+
+  function buildWall(kind, cost, distance, actorName, health) {
+    const actor = resolveActor(actorName);
+    if (!actor) return null;
+    if (worldObjects.wall.filter((wall) => wall.active !== false).length >= 50) {
+      withActor(actor, () => showActorStatus('Ya hay demasiadas paredes', 'self', 1.5));
+      return null;
+    }
+    if (!trySpend(actor, cost)) return null;
+    const direction = directionFor(actor);
+    const wall = addWorldActor('wall', {
+      x: actor.x + direction.x * Math.max(10, Number(distance) || 40),
+      y: actor.y + direction.y * Math.max(10, Number(distance) || 40),
+      width: 72,
+      height: 20,
+      vida: Math.max(1, Number(health) || 1),
+      creado_por: actor.kind === 'enemy' ? 'enemigo' : 'jugador'
+    });
+    wall.image = kind || 'pared';
+    return wall;
+  }
+
+  function buildTemporaryWall(kind, distance, actorName, seconds) {
+    const wall = buildWall(kind, 0, distance, actorName, 99);
+    if (wall) wall.expiresAt = performance.now() + Math.max(0.2, Math.min(120, Number(seconds) || 5)) * 1000;
+    return wall;
+  }
+
+  function registerEnemyRoutine(seconds, action, callback) {
+    enemyRoutines.push({
+      interval: Math.max(200, Math.min(120000, Number(seconds) * 1000 || 2000)),
+      action,
+      callback: typeof callback === 'function' ? callback : null,
+      nextAt: 0
+    });
+  }
+
+  function registerEnemyDefense(range, distance, health) {
+    enemyDefenses.push({
+      range: Math.max(20, Math.min(500, Number(range) || 120)),
+      distance: Math.max(10, Math.min(300, Number(distance) || 45)),
+      health: Math.max(1, Math.min(99, Number(health) || 2))
+    });
+  }
+
+  function updateActorBehaviors(now, delta) {
+    for (const actor of [...worldObjects.player, ...worldObjects.enemy]) {
+      if (actor.active === false) continue;
+      if (actor.recargando && now >= actor.reloadAt) {
+        actor.recargando = false;
+        actor.municion = actor.municion_max;
+        if (actor === entities.player) variables.municion = actor.municion;
+        actor.status = '';
+      }
+      if (actor.patrol) {
+        const nextX = actor.x + (actor.directionX || 1) * actor.speed * delta;
+        const probe = { kind: actor.kind, active: true, x: nextX, y: actor.y, radius: actor.radius || 17 };
+        const wall = worldObjects.wall.find((item) => item.active !== false && overlaps(probe, item));
+        if (wall && ['wall', 'both'].includes(actor.bounce)) {
+          actor.directionX *= -1;
+        } else {
+          actor.x = Math.max(actor.patrol.minX, Math.min(actor.patrol.maxX, nextX));
+          if (actor.x <= actor.patrol.minX || actor.x >= actor.patrol.maxX) actor.directionX *= -1;
+        }
+        if (actor === entities.player) {
+          state.x = actor.x;
+          state.y = actor.y;
+        }
+      }
+    }
+
+    for (const routine of enemyRoutines) {
+      if (!routine.nextAt) routine.nextAt = now + routine.interval;
+      if (now < routine.nextAt) continue;
+      routine.nextAt = now + routine.interval;
+      for (const enemy of worldObjects.enemy.filter((item) => item.active !== false)) {
+        withActor(enemy, () => {
+          let action = routine.action;
+          if (action === 'random') action = ['attack', 'cover', 'approach', 'retreat', 'patrol'][randomInt(0, 4)];
+          if (action === 'attack') {
+            if (enemy.municion <= 0) reloadAmmo(enemy.municion_max, 2);
+            else {
+              aimToward('player');
+              shootProjectile('proyectil', 'target', 260, 0, enemy);
+            }
+          } else if (action === 'cover') {
+            aimToward('player');
+            buildTemporaryWall('wall', 42, 'self', 4);
+          } else if (action === 'approach' || action === 'retreat') {
+            aimToward('player');
+            if (action === 'retreat') {
+              enemy.directionX *= -1;
+              enemy.directionY *= -1;
+            }
+            advanceActor(8);
+          } else if (action === 'patrol') {
+            setPatrol(90, canvas.width - 90);
+          }
+          if (routine.callback) executeSafely(routine.callback);
+        });
+      }
+    }
+
+    for (const enemy of worldObjects.enemy.filter((item) => item.active !== false)) {
+      for (const defense of enemyDefenses) {
+        const incoming = state.projectiles.find((projectile) =>
+          projectile.active !== false &&
+          projectile.origen === 'jugador' &&
+          Math.hypot(projectile.x - enemy.x, projectile.y - enemy.y) <= defense.range
+        );
+        if (!incoming || now < enemy.defenseAt) continue;
+        enemy.defenseAt = now + 1800;
+        withActor(enemy, () => {
+          aimToward('player');
+          buildWall('wall', 0, defense.distance, 'self', defense.health);
+        });
+      }
+    }
+  }
+
+  function finishGame(action) {
+    if (action === 'next') {
+      const link = document.getElementById('next-challenge-link');
+      if (link && !link.hidden) {
+        window.location.assign(link.href);
+        return;
+      }
+      showMessage('Completa los objetivos para desbloquear el siguiente reto.');
+    }
+    endGame('victoria');
+  }
+
+  function loseGame(action) {
+    if (action === 'restart') {
+      reset();
+      startGame();
+      return;
+    }
+    endGame('game_over');
+  }
+
   function setVariable(name, value) {
-    if (!Object.prototype.hasOwnProperty.call(variables, name)) return;
     const numericValue = Number(value);
     if (!Number.isFinite(numericValue)) return;
+    if (['monedas', 'vidas', 'municion', 'municion_max'].includes(name)) {
+      setStat(name, numericValue);
+      return;
+    }
+    if (!Object.prototype.hasOwnProperty.call(variables, name)) return;
     variables[name] = numericValue;
     state.points = variables.puntos;
     if (name === 'puntos' && numericValue > 0 && state.currentCollision === 'coin') {
@@ -226,6 +876,9 @@
   }
 
   function getVariable(name) {
+    if (['monedas', 'vidas', 'municion', 'municion_max'].includes(name)) {
+      return readStat(name);
+    }
     return Object.prototype.hasOwnProperty.call(variables, name) ? variables[name] : 0;
   }
 
@@ -241,7 +894,7 @@
   }
 
   function respawnRandom(target) {
-    const entity = entities[target];
+    const entity = (worldObjects[target] || []).find((item) => item.active !== false);
     if (!entity) return;
     const padding = target === 'wall' ? entity.width : 30;
     entity.x = padding + Math.random() * (canvas.width - padding * 2);
@@ -252,12 +905,7 @@
 
   function fireProjectile() {
     const direction = keyDirection(state.currentEventKey) || 'right';
-    const vectors = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
-    const [dx, dy] = vectors[direction];
-    state.projectiles.push({ x: state.x, y: state.y, dx, dy });
-    if (state.running) metrics.projectileFired = true;
-    sound(540, 0.05);
-    notifyObjectives();
+    return shootProjectile('proyectil', direction, 340, 0, entities.player);
   }
 
   function showMessage(value) {
@@ -265,10 +913,6 @@
     state.messageUntil = performance.now() + 4500;
     if (state.running && metrics.goalReached) metrics.goalMessage = true;
     notifyObjectives();
-  }
-
-  function actorPosition(actor) {
-    return actor === 'player' ? { x: state.x, y: state.y } : entities[actor];
   }
 
   function showDialogue(actor, text, seconds) {
@@ -343,6 +987,11 @@
     keys.clear();
     startHandlers.length = 0;
     tickHandlers.length = 0;
+    touchHandlers.clear();
+    coinSpawners.length = 0;
+    enemyRoutines.length = 0;
+    enemyDefenses.length = 0;
+    hudWidgets.clear();
     heldDirections.clear();
     pressedKeys.clear();
     state.menu = null;
@@ -355,6 +1004,11 @@
         'ifTouching', 'touching', 'respawnRandom', 'fireProjectile', 'changeVariable',
         'setVariable', 'getVariable', 'randomInt', 'showMessage', 'showDialogue',
         'createMenu', 'addMenuOption', 'onMenuChoice', 'startGame', 'endGame', 'markRepeat',
+        'registerCoinSpawner', 'setStat', 'changeStat', 'ifCurrencyAtLeast',
+        'cooldownReady', 'shootProjectile', 'buildWall', 'buildTemporaryWall',
+        'aimToward', 'advanceActor', 'setPatrol', 'setBounce', 'registerTouch',
+        'isTouching', 'removeObject', 'displayStat', 'showActorStatus',
+        'registerEnemyRoutine', 'reloadAmmo', 'registerEnemyDefense', 'finishGame', 'loseGame',
         `"use strict"; try {\n${code}\n} catch (error) { console.error('Error en los bloques:', error); }`
       );
       execute(
@@ -365,7 +1019,12 @@
         () => {
           if (state.running) metrics.repeatExecuted = true;
           notifyObjectives();
-        }
+        },
+        registerCoinSpawner, setStat, changeStat, ifCurrencyAtLeast,
+        cooldownReady, shootProjectile, buildWall, buildTemporaryWall,
+        aimToward, advanceActor, setPatrol, setBounce, registerTouch,
+        isTouching, removeObject, displayStat, showActorStatus,
+        registerEnemyRoutine, reloadAmmo, registerEnemyDefense, finishGame, loseGame
       );
       return true;
     } catch (error) {
@@ -375,12 +1034,44 @@
   }
 
   function restoreEntityPositions() {
-    entities.player.x = startPosition.x;
-    entities.player.y = startPosition.y;
-    entities.coin.x = 145; entities.coin.y = 110;
-    entities.wall.x = 320; entities.wall.y = 205;
-    entities.goal.x = 555; entities.goal.y = 325;
-    entities.enemy.x = 475; entities.enemy.y = 140;
+    const configurations = {
+      player: initialWorld.player || {},
+      coin: configuredCoin || {},
+      wall: configuredWall || {},
+      goal: configuredGoal || {},
+      enemy: configuredEnemy || {}
+    };
+    const positions = {
+      player: startPosition,
+      coin: coinPoint,
+      wall: wallPoint,
+      goal: goalPoint,
+      enemy: enemyPoint
+    };
+    for (const kind of ['player', 'coin', 'wall', 'goal', 'enemy']) {
+      const shape = kind === 'wall'
+        ? { radius: 8, width: 110, height: 22 }
+        : { radius: kind === 'coin' ? 13 : (kind === 'goal' ? 18 : 17), width: 34, height: 34 };
+      const restored = decorateActor(kind, {
+        ...shape,
+        ...configurations[kind],
+        x: positions[kind].x,
+        y: positions[kind].y
+      }, false);
+      entities[kind] = restored;
+      worldObjects[kind].splice(0, worldObjects[kind].length, restored);
+    }
+    if (Array.isArray(initialWorld.coins)) initialWorld.coins.slice(1, 21).forEach((item) => addWorldActor('coin', item, false));
+    if (Array.isArray(initialWorld.walls)) initialWorld.walls.slice(1, 21).forEach((item) => addWorldActor('wall', item, false));
+    if (Array.isArray(initialWorld.enemies)) initialWorld.enemies.slice(1, 10).forEach((item) => addWorldActor('enemy', item, false));
+    state.projectiles.length = 0;
+    activeContacts.clear();
+    currentActor = entities.player;
+    currentTouched = null;
+    variables.vidas = entities.player.vidas;
+    variables.monedas = entities.player.monedas;
+    variables.municion = entities.player.municion;
+    variables.municion_max = entities.player.municion_max;
   }
 
   function reset() {
@@ -394,16 +1085,17 @@
     state.messageUntil = 0;
     state.dialogue = null;
     state.menu = null;
-    state.projectiles = [];
+    state.projectiles.length = 0;
     menuHandlers.clear();
     pendingMenuOptions.length = 0;
     variables.puntos = 0;
-    variables.vidas = 3;
     restoreEntityPositions();
     pressedKeys.clear();
     heldDirections.clear();
     metrics.gameOver = hadGameOver;
     metrics.restarted = hadGameOver;
+    coinSpawners.forEach((spawner) => { spawner.nextAt = 0; });
+    enemyRoutines.forEach((routine) => { routine.nextAt = 0; });
     loopIterations = 0;
     updateHud();
     notifyObjectives();
@@ -459,27 +1151,56 @@
     context.beginPath(); context.arc(state.x, state.y + 3, 6, 0.15, Math.PI - 0.15); context.stroke();
   }
 
-  function drawObject(name) {
-    const entity = entities[name];
+  function drawActorOverlay(entity) {
+    if (!entity || entity.active === false) return;
+    if (entity.status && (!entity.statusUntil || performance.now() < entity.statusUntil)) {
+      context.font = '600 11px sans-serif';
+      const width = Math.min(170, Math.max(70, context.measureText(entity.status).width + 18));
+      context.fillStyle = 'rgba(255,255,255,.94)';
+      context.beginPath();
+      context.roundRect(entity.x - width / 2, entity.y - (entity.radius || 12) - 25, width, 22, 7);
+      context.fill();
+      context.fillStyle = '#30364a';
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      context.fillText(entity.status, entity.x, entity.y - (entity.radius || 12) - 14, width - 10);
+    }
+    if (entity.kind === 'enemy' || entity.kind === 'player' || entity.kind === 'wall') {
+      const current = entity.kind === 'wall' ? entity.vida : entity.vidas;
+      const max = entity.kind === 'wall'
+        ? Math.max(1, Number(entity.maxVida) || 3)
+        : Math.max(1, Number(entity.maxVidas) || 3);
+      const width = entity.kind === 'wall' ? 42 : 38;
+      const y = entity.y + (entity.radius || 10) + 8;
+      context.fillStyle = 'rgba(35,38,61,.6)';
+      context.fillRect(entity.x - width / 2, y, width, 4);
+      context.fillStyle = current <= 1 ? '#ef5962' : '#53c991';
+      context.fillRect(entity.x - width / 2, y, width * Math.max(0, Math.min(1, current / max)), 4);
+    }
+  }
+
+  function drawObject(name, entity = entities[name]) {
+    if (!entity || entity.active === false) return;
+    const imageName = entity.image || name;
     if (name === 'coin') {
-      drawImageOrShape(name, entity.x, entity.y, 30, 30, () => {
+      drawImageOrShape(imageName, entity.x, entity.y, 30, 30, () => {
         context.fillStyle = '#f5bd35'; context.beginPath(); context.arc(entity.x, entity.y, entity.radius, 0, Math.PI * 2); context.fill();
         context.fillStyle = '#fff4bd'; context.font = 'bold 15px sans-serif'; context.textAlign = 'center'; context.textBaseline = 'middle';
         context.fillText('$', entity.x, entity.y);
       });
     } else if (name === 'wall') {
-      drawImageOrShape(name, entity.x, entity.y, entity.width, entity.height, () => {
+      drawImageOrShape(imageName, entity.x, entity.y, entity.width, entity.height, () => {
         context.fillStyle = '#59627e'; context.beginPath();
         context.roundRect(entity.x - entity.width / 2, entity.y - entity.height / 2, entity.width, entity.height, 7); context.fill();
       });
     } else if (name === 'goal') {
-      drawImageOrShape(name, entity.x, entity.y, 38, 38, () => {
+      drawImageOrShape(imageName, entity.x, entity.y, 38, 38, () => {
         context.fillStyle = '#56c99a'; context.beginPath(); context.arc(entity.x, entity.y, entity.radius, 0, Math.PI * 2); context.fill();
         context.fillStyle = '#fff'; context.font = 'bold 12px sans-serif'; context.textAlign = 'center'; context.textBaseline = 'middle';
         context.fillText('★', entity.x, entity.y);
       });
     } else if (name === 'enemy') {
-      drawImageOrShape(name, entity.x, entity.y, 38, 38, () => {
+      drawImageOrShape(imageName, entity.x, entity.y, 38, 38, () => {
         context.fillStyle = '#ee6b72'; context.beginPath(); context.arc(entity.x, entity.y, entity.radius, 0, Math.PI * 2); context.fill();
         context.fillStyle = '#fff'; context.beginPath();
         context.arc(entity.x - 5, entity.y - 2, 2, 0, Math.PI * 2);
@@ -487,13 +1208,38 @@
         context.fill();
       });
     }
+    drawActorOverlay(entity);
   }
 
   function drawHud() {
+    const freeMode = challenge.id === 0;
+    const width = freeMode ? 255 : 150;
     context.fillStyle = 'rgba(255,255,255,.92)';
-    context.beginPath(); context.roundRect(12, 12, 150, 34, 9); context.fill();
+    context.beginPath(); context.roundRect(12, 12, width, 34, 9); context.fill();
     context.fillStyle = '#383b57'; context.font = '600 13px sans-serif'; context.textAlign = 'left'; context.textBaseline = 'middle';
-    context.fillText(`Puntos: ${variables.puntos}   Vidas: ${variables.vidas}`, 22, 29);
+    const hudText = freeMode
+      ? `Puntos ${variables.puntos} · Vidas ${entities.player.vidas} · $${entities.player.monedas} · Mun. ${entities.player.municion}/${entities.player.municion_max}`
+      : `Puntos: ${variables.puntos}   Vidas: ${variables.vidas}`;
+    context.fillText(hudText, 22, 29, width - 18);
+    let hudY = 58;
+    for (const widget of hudWidgets.values()) {
+      const actor = resolveActor(widget.actorName);
+      const value = readStat(widget.stat, actor || entities.player);
+      const label = `${widget.stat}: ${value}`;
+      if (widget.position === 'above' && actor) {
+        context.font = '600 12px sans-serif';
+        context.fillStyle = '#272b3f';
+        context.textAlign = 'center';
+        context.fillText(label, actor.x, actor.y - 30);
+      } else {
+        const x = widget.position === 'corner' ? canvas.width - 128 : 22;
+        context.font = '600 12px sans-serif';
+        context.textAlign = 'left';
+        context.fillStyle = '#30364a';
+        context.fillText(label, x, hudY);
+        hudY += 18;
+      }
+    }
     if (state.message && performance.now() < state.messageUntil) {
       context.fillStyle = 'rgba(35,38,61,.88)';
       context.beginPath(); context.roundRect(canvas.width / 2 - 150, 55, 300, 38, 10); context.fill();
@@ -560,7 +1306,10 @@
   }
 
   function updateHud() {
-    document.getElementById('game-score').textContent = `Puntos: ${variables.puntos} · Vidas: ${variables.vidas}`;
+    const text = challenge.id === 0
+      ? `Puntos: ${variables.puntos} · Vidas: ${entities.player.vidas} · Monedas: ${entities.player.monedas} · Munición: ${entities.player.municion}/${entities.player.municion_max}`
+      : `Puntos: ${variables.puntos} · Vidas: ${variables.vidas}`;
+    document.getElementById('game-score').textContent = text;
   }
 
   function draw() {
@@ -569,13 +1318,17 @@
     if (challenge.id === 0 || challenge.id === 2 || challenge.id === 5) drawObject('coin');
     if (challenge.id === 0 || challenge.id === 3) { drawObject('wall'); drawObject('goal'); }
     if (challenge.id === 0 || challenge.id === 4 || challenge.id === 5) drawObject('enemy');
-    state.projectiles.forEach((projectile) => {
-      drawImageOrShape('proyectil', projectile.x, projectile.y, 18, 18, () => {
-        context.fillStyle = '#72d9ff';
+    for (const kind of ['coin', 'wall', 'goal', 'enemy']) {
+      worldObjects[kind].slice(1).forEach((actor) => drawObject(kind, actor));
+    }
+    state.projectiles.filter((projectile) => projectile.active !== false).forEach((projectile) => {
+      drawImageOrShape(projectile.image || 'proyectil', projectile.x, projectile.y, 18, 18, () => {
+        context.fillStyle = projectile.origen === 'enemigo' ? '#fa777d' : '#72d9ff';
         context.beginPath(); context.arc(projectile.x, projectile.y, 6, 0, Math.PI * 2); context.fill();
       });
     });
     drawPlayer();
+    drawActorOverlay(entities.player);
     drawHud();
     drawDialogue();
     drawMenu();
@@ -589,12 +1342,16 @@
     if (heldDirections.has('up')) dy -= 1;
     if (heldDirections.has('down')) dy += 1;
     if (!dx && !dy) return;
+    const directionLength = Math.hypot(dx, dy) || 1;
+    entities.player.directionX = dx / directionLength;
+    entities.player.directionY = dy / directionLength;
     const scale = state.speed * delta / Math.hypot(dx, dy);
     const nextX = Math.max(20, Math.min(canvas.width - 20, state.x + dx * scale));
     const nextY = Math.max(20, Math.min(canvas.height - 20, state.y + dy * scale));
     if ((challenge.id === 0 || challenge.id === 3) && collisionWith('wall', nextX, nextY)) {
       metrics.wallBlocked = true;
       metrics.wallContact = true;
+      frameWallContact = currentTouched;
       notifyObjectives();
       return;
     }
@@ -614,21 +1371,30 @@
     if (state.running) {
       loopIterations = 0;
       state.currentCollision = null;
+      updateCoinSpawners(time);
+      updateActorBehaviors(time, delta);
       moveEntities(delta);
       tickHandlers.forEach((callback) => executeSafely(callback));
-      state.projectiles = state.projectiles.filter((projectile) => {
-        projectile.x += projectile.dx * 340 * delta;
-        projectile.y += projectile.dy * 340 * delta;
-        if ((challenge.id === 0 || challenge.id === 5) && Math.hypot(projectile.x - entities.enemy.x, projectile.y - entities.enemy.y) < entities.enemy.radius + 6) {
-          state.currentCollision = 'enemy';
-          metrics.anyCollision = true;
-          changeVariable('puntos', 1);
-          respawnRandom('enemy');
-          sound(760, 0.08);
-          return false;
-        }
-        return projectile.x > 0 && projectile.x < canvas.width && projectile.y > 0 && projectile.y < canvas.height;
+      state.projectiles.forEach((projectile) => {
+        if (projectile.active === false) return;
+        projectile.x += projectile.dx * projectile.speed * delta;
+        projectile.y += projectile.dy * projectile.speed * delta;
+        if (
+          projectile.x <= 0 || projectile.x >= canvas.width ||
+          projectile.y <= 0 || projectile.y >= canvas.height
+        ) projectile.active = false;
       });
+      processContacts();
+      worldObjects.wall.forEach((wall) => {
+        if (wall.expiresAt && time >= wall.expiresAt) wall.active = false;
+      });
+      state.projectiles.splice(0, state.projectiles.length, ...state.projectiles.filter((projectile) => projectile.active !== false));
+      for (const kind of ['coin', 'wall', 'enemy']) {
+        const actors = worldObjects[kind];
+        for (let index = actors.length - 1; index > 0; index--) {
+          if (actors[index].active === false) actors.splice(index, 1);
+        }
+      }
     }
     updateHud();
     draw();
@@ -650,11 +1416,14 @@
     metrics.keyTriggered = true;
     const direction = keyDirection(event.code);
     if (direction) metrics.directionsMoved.add(direction);
-    handlers.forEach((callback) => executeSafely(() => {
+    handlers.forEach((callback) => executeSafely(() => withActor(entities.player, () => {
       state.currentEventKey = event.code;
-      callback();
-      state.currentEventKey = null;
-    }));
+      try {
+        callback();
+      } finally {
+        state.currentEventKey = null;
+      }
+    })));
     notifyObjectives();
   });
 
@@ -680,6 +1449,23 @@
       if (x >= layout.optionX && x <= layout.optionX + layout.optionWidth &&
           y >= optionY && y <= optionY + layout.optionHeight) chooseMenuOption(option);
     });
+  });
+
+  canvas.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || !state.running || state.menu) return;
+    const handlers = keys.get('MouseLeft') || [];
+    if (!handlers.length) return;
+    event.preventDefault();
+    metrics.keyTriggered = true;
+    handlers.forEach((callback) => executeSafely(() => withActor(entities.player, () => {
+      state.currentEventKey = 'MouseLeft';
+      try {
+        callback();
+      } finally {
+        state.currentEventKey = null;
+      }
+    })));
+    notifyObjectives();
   });
 
   document.getElementById('run-button').addEventListener('click', () => {

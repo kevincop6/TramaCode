@@ -1,0 +1,276 @@
+{
+  "mundo": {
+    "player": {
+      "x": 74,
+      "y": 200,
+      "vidas": 3,
+      "monedas": 5,
+      "municion": 6,
+      "municion_max": 6
+    },
+    "coins": [
+      { "x": 205, "y": 105, "radius": 13 },
+      { "x": 280, "y": 300, "radius": 13 }
+    ],
+    "walls": [
+      { "x": 360, "y": 200, "width": 24, "height": 130, "vida": 3 }
+    ],
+    "enemies": [
+      { "x": 515, "y": 190, "vidas": 3, "municion": 4, "municion_max": 4 }
+    ],
+    "goal": { "x": 590, "y": 330, "radius": 18 }
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "tc_on_start",
+          "id": "sample-start",
+          "x": 40,
+          "y": 40,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_set_resource",
+                "id": "sample-money",
+                "fields": { "RESOURCE": "monedas", "VALUE": 5 },
+                "next": {
+                  "block": {
+                    "type": "tc_set_stat",
+                    "id": "sample-ammo",
+                    "fields": { "STAT": "municion_max", "VALUE": 6 },
+                    "next": {
+                      "block": {
+                        "type": "tc_coin_spawner",
+                        "id": "sample-spawner",
+                        "fields": {
+                          "SECONDS": 3,
+                          "KIND": "coin",
+                          "POSITION": "random",
+                          "X": 320,
+                          "Y": 200
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_key_shoot",
+          "id": "sample-shoot",
+          "x": 360,
+          "y": 40,
+          "fields": {
+            "KEY": "Space",
+            "PROJECTILE": "proyectil",
+            "COST": 1,
+            "DIRECTION": "target",
+            "SPEED": 360
+          }
+        },
+        {
+          "type": "tc_key_build_wall",
+          "id": "sample-build-wall",
+          "x": 360,
+          "y": 150,
+          "fields": {
+            "KEY": "KeyE",
+            "WALL": "wall",
+            "COST": 2,
+            "DISTANCE": 40,
+            "ACTOR": "player",
+            "HEALTH": 3
+          }
+        },
+        {
+          "type": "tc_key_temp_wall",
+          "id": "sample-temp-wall",
+          "x": 360,
+          "y": 260,
+          "fields": {
+            "KEY": "KeyQ",
+            "WALL": "wall",
+            "DISTANCE": 40,
+            "ACTOR": "player",
+            "SECONDS": 5
+          }
+        },
+        {
+          "type": "tc_when_key",
+          "id": "sample-currency-event",
+          "x": 40,
+          "y": 260,
+          "fields": { "KEY": "KeyF" },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_if_currency",
+                "id": "sample-currency-check",
+                "fields": { "COST": 2 },
+                "inputs": {
+                  "DO": {
+                    "block": {
+                      "type": "tc_change_resource",
+                      "id": "sample-currency-spend",
+                      "fields": { "RESOURCE": "monedas", "AMOUNT": -2 },
+                      "next": {
+                        "block": {
+                          "type": "tc_show",
+                          "id": "sample-currency-success",
+                          "inputs": {
+                            "VALUE": {
+                              "block": {
+                                "type": "text",
+                                "id": "sample-currency-success-text",
+                                "fields": { "TEXT": "Compra realizada" }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "ELSE": {
+                    "block": {
+                      "type": "tc_show",
+                      "id": "sample-currency-failure",
+                      "inputs": {
+                        "VALUE": {
+                          "block": {
+                            "type": "text",
+                            "id": "sample-currency-failure-text",
+                            "fields": { "TEXT": "Monedas insuficientes" }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_on_touch",
+          "id": "sample-collect",
+          "x": 40,
+          "y": 360,
+          "fields": { "TARGET": "coin" },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_change_resource",
+                "id": "sample-collect-add",
+                "fields": { "RESOURCE": "monedas", "AMOUNT": 1 },
+                "next": {
+                  "block": {
+                    "type": "tc_remove_entity",
+                    "id": "sample-collect-remove",
+                    "fields": { "WHICH": "touched" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_on_touch",
+          "id": "sample-projectile-hit",
+          "x": 40,
+          "y": 570,
+          "fields": { "TARGET": "projectile-player" },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_actor_status",
+                "id": "sample-hit-status",
+                "fields": { "TEXT": "¡Impacto!", "ACTOR": "enemy", "SECONDS": 1.5 }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_on_touch",
+          "id": "sample-reach-goal",
+          "x": 40,
+          "y": 690,
+          "fields": { "TARGET": "goal" },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_win_action",
+                "id": "sample-win",
+                "fields": { "ACTION": "win" }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_enemy_routine",
+          "id": "sample-enemy-ai",
+          "x": 650,
+          "y": 40,
+          "fields": { "SECONDS": 2, "ACTION": "attack" },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_aim_at",
+                "id": "sample-enemy-aim",
+                "fields": { "TARGET": "player" },
+                "next": {
+                  "block": {
+                    "type": "tc_advance",
+                    "id": "sample-enemy-advance",
+                    "fields": { "STEPS": 2 }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_enemy_routine",
+          "id": "sample-enemy-patrol",
+          "x": 650,
+          "y": 180,
+          "fields": { "SECONDS": 3, "ACTION": "patrol" },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_patrol_x",
+                "id": "sample-patrol-range",
+                "fields": { "MIN_X": 400, "MAX_X": 560 },
+                "next": {
+                  "block": {
+                    "type": "tc_bounce",
+                    "id": "sample-patrol-bounce",
+                    "fields": { "SURFACE": "both" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_defend_from_projectile",
+          "id": "sample-enemy-defense",
+          "x": 650,
+          "y": 330,
+          "fields": { "RANGE": 120, "DISTANCE": 45, "HEALTH": 2 }
+        },
+        {
+          "type": "tc_show_stat",
+          "id": "sample-hud",
+          "x": 650,
+          "y": 440,
+          "fields": { "STAT": "vidas", "ACTOR": "player", "POSITION": "top" }
+        }
+      ]
+    },
+    "variables": []
+  }
+}
