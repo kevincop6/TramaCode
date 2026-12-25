@@ -26,7 +26,23 @@
     ['Clic izquierdo', 'MouseLeft']
   ];
   const actorOptions = [
-    ['este objeto', 'self'], ['Jugador', 'player'], ['Enemigo', 'enemy']
+    ['este objeto', 'self'], ['Escenario', 'stage'], ['Jugador', 'player'], ['Enemigo', 'enemy'],
+    ['Moneda', 'coin'], ['Pared', 'wall'], ['Meta', 'goal'], ['Proyectil', 'projectile']
+  ];
+  const entityOptions = [
+    ['Escenario', 'stage'], ['Jugador', 'player'], ['Enemigo', 'enemy'],
+    ['Moneda', 'coin'], ['Pared', 'wall'], ['Meta', 'goal'], ['Proyectil', 'projectile']
+  ];
+  const positionOptions = [
+    ['posición aleatoria', 'random'], ['Jugador', 'player'], ['Enemigo', 'enemy'],
+    ['coordenadas x/y', 'coordinates']
+  ];
+  const directionOptions = [
+    ['arriba', 'up'], ['abajo', 'down'], ['izquierda', 'left'], ['derecha', 'right']
+  ];
+  const costumeOptions = [
+    ['por defecto', 'default'], ['Jugador', 'jugador'], ['Enemigo', 'enemigo'],
+    ['Moneda', 'moneda'], ['Pared', 'pared'], ['Meta', 'meta'], ['Proyectil', 'proyectil']
   ];
   const targetOptions = [
     ['Jugador', 'player'], ['Enemigo', 'enemy'], ['Moneda', 'coin'],
@@ -137,8 +153,11 @@
       },
       {
         type: 'tc_when_key',
-        message0: 'al presionar %1',
-        args0: [{ type: 'field_dropdown', name: 'KEY', options: actionKeyOptions }],
+        message0: 'al presionar tecla %1 en %2',
+        args0: [
+          { type: 'field_dropdown', name: 'KEY', options: actionKeyOptions },
+          { type: 'field_dropdown', name: 'ACTOR', options: entityOptions }
+        ],
         message1: 'hacer %1',
         args1: [{ type: 'input_statement', name: 'DO' }],
         colour: 260,
@@ -172,10 +191,8 @@
       },
       {
         type: 'tc_touching',
-        message0: 'el jugador toca %1',
-        args0: [{ type: 'field_dropdown', name: 'TARGET', options: [
-          ['una moneda', 'coin'], ['una pared', 'wall'], ['un enemigo', 'enemy'], ['la meta', 'goal']
-        ] }],
+        message0: '¿este objeto toca %1?',
+        args0: [{ type: 'field_dropdown', name: 'TARGET', options: contactOptions.concat([['un borde', 'edge'], ['el ratón', 'mouse']]) }],
         output: 'Boolean',
         colour: 65,
         helpUrl: ''
@@ -591,6 +608,277 @@
         helpUrl: ''
       }
     ]);
+    defineAtomicBlocks(Blockly);
+  }
+
+  function defineAtomicBlocks(Blockly) {
+    Blockly.defineBlocksWithJsonArray([
+      {
+        type: 'tc_move_steps',
+        message0: 'mover %1 pasos',
+        args0: [{ type: 'input_value', name: 'STEPS', check: 'Number' }],
+        previousStatement: null, nextStatement: null, colour: 210
+      },
+      {
+        type: 'tc_turn',
+        message0: 'girar %1 %2 grados',
+        args0: [
+          { type: 'field_dropdown', name: 'DIRECTION', options: [['a la derecha', 'right'], ['a la izquierda', 'left']] },
+          { type: 'input_value', name: 'DEGREES', check: 'Number' }
+        ],
+        previousStatement: null, nextStatement: null, colour: 210
+      },
+      {
+        type: 'tc_go_to',
+        message0: 'ir a %1 X: %2 Y: %3',
+        args0: [
+          { type: 'field_dropdown', name: 'POSITION', options: positionOptions },
+          { type: 'input_value', name: 'X', check: 'Number' },
+          { type: 'input_value', name: 'Y', check: 'Number' }
+        ],
+        previousStatement: null, nextStatement: null, colour: 210
+      },
+      {
+        type: 'tc_glide_to',
+        message0: 'desplazar en %1 segs a %2 X: %3 Y: %4',
+        args0: [
+          { type: 'input_value', name: 'SECONDS', check: 'Number' },
+          { type: 'field_dropdown', name: 'POSITION', options: [['posición aleatoria', 'random'], ['coordenadas x/y', 'coordinates']] },
+          { type: 'input_value', name: 'X', check: 'Number' },
+          { type: 'input_value', name: 'Y', check: 'Number' }
+        ],
+        previousStatement: null, nextStatement: null, colour: 210
+      },
+      {
+        type: 'tc_point_direction',
+        message0: 'apuntar en dirección %1',
+        args0: [{ type: 'input_value', name: 'DIRECTION', check: 'Number' }],
+        previousStatement: null, nextStatement: null, colour: 210
+      },
+      {
+        type: 'tc_point_towards',
+        message0: 'apuntar hacia %1',
+        args0: [{ type: 'field_dropdown', name: 'TARGET', options: entityOptions.concat([['ratón', 'mouse']]) }],
+        previousStatement: null, nextStatement: null, colour: 210
+      },
+      {
+        type: 'tc_change_xy',
+        message0: 'cambiar %1 en %2',
+        args0: [
+          { type: 'field_dropdown', name: 'AXIS', options: [['x', 'x'], ['y', 'y']] },
+          { type: 'input_value', name: 'VALUE', check: 'Number' }
+        ],
+        previousStatement: null, nextStatement: null, colour: 210
+      },
+      {
+        type: 'tc_set_xy',
+        message0: 'fijar %1 a %2',
+        args0: [
+          { type: 'field_dropdown', name: 'AXIS', options: [['x', 'x'], ['y', 'y']] },
+          { type: 'input_value', name: 'VALUE', check: 'Number' }
+        ],
+        previousStatement: null, nextStatement: null, colour: 210
+      },
+      {
+        type: 'tc_bounce_edge', message0: 'si toca un borde, rebotar',
+        previousStatement: null, nextStatement: null, colour: 210
+      },
+      {
+        type: 'tc_rotation_style',
+        message0: 'fijar estilo de rotación a %1',
+        args0: [{ type: 'field_dropdown', name: 'STYLE', options: [
+          ['izquierda-derecha', 'left-right'], ['no rotar', 'none'], ['en todas direcciones', 'all-around']
+        ] }],
+        previousStatement: null, nextStatement: null, colour: 210
+      },
+      { type: 'tc_x_position', message0: 'posición en x', output: 'Number', colour: 210 },
+      { type: 'tc_y_position', message0: 'posición en y', output: 'Number', colour: 210 },
+      { type: 'tc_direction', message0: 'dirección', output: 'Number', colour: 210 },
+      {
+        type: 'tc_say_for',
+        message0: 'decir %1 durante %2 segundos',
+        args0: [
+          { type: 'input_value', name: 'TEXT' },
+          { type: 'input_value', name: 'SECONDS', check: 'Number' }
+        ],
+        previousStatement: null, nextStatement: null, colour: 270
+      },
+      {
+        type: 'tc_say',
+        message0: 'decir %1',
+        args0: [{ type: 'input_value', name: 'TEXT' }],
+        previousStatement: null, nextStatement: null, colour: 270
+      },
+      {
+        type: 'tc_costume',
+        message0: 'cambiar disfraz a %1',
+        args0: [{ type: 'field_dropdown', name: 'COSTUME', options: costumeOptions }],
+        previousStatement: null, nextStatement: null, colour: 270
+      },
+      { type: 'tc_next_costume', message0: 'siguiente disfraz', previousStatement: null, nextStatement: null, colour: 270 },
+      {
+        type: 'tc_backdrop',
+        message0: 'cambiar fondo a %1',
+        args0: [{ type: 'field_dropdown', name: 'BACKDROP', options: [['por defecto', 'default'], ['Fondo', 'fondo']] }],
+        previousStatement: null, nextStatement: null, colour: 270
+      },
+      { type: 'tc_next_backdrop', message0: 'siguiente fondo', previousStatement: null, nextStatement: null, colour: 270 },
+      {
+        type: 'tc_change_size',
+        message0: 'cambiar tamaño en %1',
+        args0: [{ type: 'input_value', name: 'VALUE', check: 'Number' }],
+        previousStatement: null, nextStatement: null, colour: 270
+      },
+      {
+        type: 'tc_set_size',
+        message0: 'fijar tamaño a %1 %',
+        args0: [{ type: 'input_value', name: 'VALUE', check: 'Number' }],
+        previousStatement: null, nextStatement: null, colour: 270
+      },
+      { type: 'tc_show_actor', message0: 'mostrar', previousStatement: null, nextStatement: null, colour: 270 },
+      { type: 'tc_hide_actor', message0: 'esconder', previousStatement: null, nextStatement: null, colour: 270 },
+      {
+        type: 'tc_layer',
+        message0: 'ir a la capa de %1',
+        args0: [{ type: 'field_dropdown', name: 'LAYER', options: [['adelante', 'front'], ['atrás', 'back']] }],
+        previousStatement: null, nextStatement: null, colour: 270
+      },
+      {
+        type: 'tc_play_sound',
+        message0: 'iniciar sonido %1',
+        args0: [{ type: 'field_input', name: 'SOUND', text: 'sonido' }],
+        previousStatement: null, nextStatement: null, colour: 330
+      },
+      { type: 'tc_stop_sounds', message0: 'detener todos los sonidos', previousStatement: null, nextStatement: null, colour: 330 },
+      {
+        type: 'tc_when_flag',
+        message0: 'al presionar bandera verde en %1',
+        args0: [{ type: 'field_dropdown', name: 'ACTOR', options: entityOptions }],
+        message1: 'hacer %1',
+        args1: [{ type: 'input_statement', name: 'DO' }],
+        colour: 45
+      },
+      {
+        type: 'tc_when_click',
+        message0: 'al hacer clic en %1',
+        args0: [{ type: 'field_dropdown', name: 'ACTOR', options: entityOptions }],
+        message1: 'hacer %1',
+        args1: [{ type: 'input_statement', name: 'DO' }],
+        colour: 45
+      },
+      {
+        type: 'tc_when_receive',
+        message0: 'al recibir %1 en %2',
+        args0: [
+          { type: 'field_input', name: 'MESSAGE', text: 'mensaje1' },
+          { type: 'field_dropdown', name: 'ACTOR', options: entityOptions }
+        ],
+        message1: 'hacer %1',
+        args1: [{ type: 'input_statement', name: 'DO' }],
+        colour: 45
+      },
+      {
+        type: 'tc_broadcast',
+        message0: 'enviar %1',
+        args0: [{ type: 'field_input', name: 'MESSAGE', text: 'mensaje1' }],
+        previousStatement: null, nextStatement: null, colour: 45
+      },
+      {
+        type: 'tc_broadcast_wait',
+        message0: 'enviar %1 y esperar',
+        args0: [{ type: 'field_input', name: 'MESSAGE', text: 'mensaje1' }],
+        previousStatement: null, nextStatement: null, colour: 45
+      },
+      {
+        type: 'tc_wait',
+        message0: 'esperar %1 segundos',
+        args0: [{ type: 'input_value', name: 'SECONDS', check: 'Number' }],
+        previousStatement: null, nextStatement: null, colour: 25
+      },
+      {
+        type: 'tc_repeat_until',
+        message0: 'repetir hasta que %1 hacer %2',
+        args0: [
+          { type: 'input_value', name: 'CONDITION', check: 'Boolean' },
+          { type: 'input_statement', name: 'DO' }
+        ],
+        previousStatement: null, nextStatement: null, colour: 25
+      },
+      {
+        type: 'tc_wait_until',
+        message0: 'esperar hasta que %1',
+        args0: [{ type: 'input_value', name: 'CONDITION', check: 'Boolean' }],
+        previousStatement: null, nextStatement: null, colour: 25
+      },
+      {
+        type: 'tc_stop',
+        message0: 'detener %1',
+        args0: [{ type: 'field_dropdown', name: 'MODE', options: [
+          ['este programa', 'self'], ['todos', 'all'], ['otros programas en el objeto', 'others']
+        ] }],
+        previousStatement: null, nextStatement: null, colour: 25
+      },
+      { type: 'tc_reset_game', message0: 'reiniciar juego', previousStatement: null, nextStatement: null, colour: 25 },
+      {
+        type: 'tc_when_clone',
+        message0: 'al comenzar como clon de %1',
+        args0: [{ type: 'field_dropdown', name: 'ACTOR', options: entityOptions }],
+        message1: 'hacer %1',
+        args1: [{ type: 'input_statement', name: 'DO' }],
+        colour: 25
+      },
+      {
+        type: 'tc_create_clone',
+        message0: 'crear clon de %1',
+        args0: [{ type: 'field_dropdown', name: 'TARGET', options: [['mí mismo', 'self']].concat(entityOptions) }],
+        previousStatement: null, nextStatement: null, colour: 25
+      },
+      { type: 'tc_delete_clone', message0: 'eliminar este clon', previousStatement: null, nextStatement: null, colour: 25 },
+      {
+        type: 'tc_distance_to',
+        message0: 'distancia a %1',
+        args0: [{ type: 'field_dropdown', name: 'TARGET', options: entityOptions.concat([['ratón', 'mouse']]) }],
+        output: 'Number', colour: 195
+      },
+      {
+        type: 'tc_key_pressed',
+        message0: '¿tecla %1 presionada?',
+        args0: [{ type: 'field_dropdown', name: 'KEY', options: actionKeyOptions.filter((option) => option[1] !== 'MouseLeft') }],
+        output: 'Boolean', colour: 195
+      },
+      { type: 'tc_timer', message0: 'cronómetro', output: 'Number', colour: 195 },
+      { type: 'tc_reset_timer', message0: 'reiniciar cronómetro', previousStatement: null, nextStatement: null, colour: 195 },
+      {
+        type: 'tc_variable_set',
+        message0: 'fijar %1 a %2',
+        args0: [
+          { type: 'field_variable', name: 'VAR', variable: 'item' },
+          { type: 'input_value', name: 'VALUE' }
+        ],
+        previousStatement: null, nextStatement: null, colour: 30
+      },
+      {
+        type: 'tc_variable_change',
+        message0: 'cambiar %1 en %2',
+        args0: [
+          { type: 'field_variable', name: 'VAR', variable: 'item' },
+          { type: 'input_value', name: 'VALUE', check: 'Number' }
+        ],
+        previousStatement: null, nextStatement: null, colour: 30
+      },
+      {
+        type: 'tc_variable_show',
+        message0: 'mostrar variable %1',
+        args0: [{ type: 'field_variable', name: 'VAR', variable: 'item' }],
+        previousStatement: null, nextStatement: null, colour: 30
+      },
+      {
+        type: 'tc_variable_hide',
+        message0: 'esconder variable %1',
+        args0: [{ type: 'field_variable', name: 'VAR', variable: 'item' }],
+        previousStatement: null, nextStatement: null, colour: 30
+      }
+    ]);
   }
 
   function generatorFor(Blockly) {
@@ -688,37 +976,183 @@
       `finishGame(${JSON.stringify(block.getFieldValue('ACTION'))});\n`;
     generator.forBlock.tc_lose_action = (block) =>
       `loseGame(${JSON.stringify(block.getFieldValue('ACTION'))});\n`;
-    generator.forBlock.controls_repeat_ext = (block) => {
-      const repeats = generator.valueToCode(block, 'TIMES', generator.ORDER_NONE) || '0';
-      return `for (let tc_repeat_i = 0; tc_repeat_i < Math.min(100, Math.max(0, Number(${repeats}) || 0)); tc_repeat_i++) {\n  tcLoopGuard();\n  markRepeat();\n${blockCode(block, 'DO')}}\n`;
-    };
+    generator.forBlock.tc_when_flag = (block) =>
+      `registerEvent('flag', ${JSON.stringify(block.getFieldValue('ACTOR'))}, '', async function(tcActor, tcRunner) {\n${blockCode(block, 'DO')}});\n`;
+    generator.forBlock.tc_when_key = (block) =>
+      `registerKeyFor(${JSON.stringify(block.getFieldValue('ACTOR'))}, ${JSON.stringify(block.getFieldValue('KEY'))}, async function(tcActor, tcRunner) {\n${blockCode(block, 'DO')}});\n`;
+    generator.forBlock.tc_when_click = (block) =>
+      `registerEvent('click', ${JSON.stringify(block.getFieldValue('ACTOR'))}, '', async function(tcActor, tcRunner) {\n${blockCode(block, 'DO')}});\n`;
+    generator.forBlock.tc_when_receive = (block) =>
+      `registerEvent('receive', ${JSON.stringify(block.getFieldValue('ACTOR'))}, ${JSON.stringify(block.getFieldValue('MESSAGE'))}, async function(tcActor, tcRunner) {\n${blockCode(block, 'DO')}});\n`;
+    generator.forBlock.tc_when_clone = (block) =>
+      `registerEvent('clone', ${JSON.stringify(block.getFieldValue('ACTOR'))}, '', async function(tcActor, tcRunner) {\n${blockCode(block, 'DO')}});\n`;
+    generator.forBlock.tc_broadcast = (block) =>
+      `broadcast(${JSON.stringify(block.getFieldValue('MESSAGE'))}, tcActor, tcRunner, false);\n`;
+    generator.forBlock.tc_broadcast_wait = (block) =>
+      `await broadcast(${JSON.stringify(block.getFieldValue('MESSAGE'))}, tcActor, tcRunner, true);\n`;
+    generator.forBlock.tc_move_steps = (block) =>
+      `moveSteps(tcActor, ${textCode(block, 'STEPS')});\n`;
+    generator.forBlock.tc_turn = (block) =>
+      `turnActor(tcActor, ${JSON.stringify(block.getFieldValue('DIRECTION'))}, ${textCode(block, 'DEGREES')});\n`;
+    generator.forBlock.tc_go_to = (block) =>
+      `goToActor(tcActor, ${JSON.stringify(block.getFieldValue('POSITION'))}, ${textCode(block, 'X')}, ${textCode(block, 'Y')});\n`;
+    generator.forBlock.tc_glide_to = (block) =>
+      `await glideActor(tcActor, ${textCode(block, 'SECONDS')}, ${JSON.stringify(block.getFieldValue('POSITION'))}, ${textCode(block, 'X')}, ${textCode(block, 'Y')}, tcRunner);\n`;
+    generator.forBlock.tc_point_direction = (block) =>
+      `pointDirection(tcActor, ${textCode(block, 'DIRECTION')});\n`;
+    generator.forBlock.tc_point_towards = (block) =>
+      `pointTowards(tcActor, ${JSON.stringify(block.getFieldValue('TARGET'))});\n`;
+    generator.forBlock.tc_change_xy = (block) =>
+      `changeCoordinate(tcActor, ${JSON.stringify(block.getFieldValue('AXIS'))}, ${textCode(block, 'VALUE')});\n`;
+    generator.forBlock.tc_set_xy = (block) =>
+      `setCoordinate(tcActor, ${JSON.stringify(block.getFieldValue('AXIS'))}, ${textCode(block, 'VALUE')});\n`;
+    generator.forBlock.tc_bounce_edge = () => 'bounceAtEdge(tcActor);\n';
+    generator.forBlock.tc_rotation_style = (block) =>
+      `setRotationStyle(tcActor, ${JSON.stringify(block.getFieldValue('STYLE'))});\n`;
+    generator.forBlock.tc_x_position = () =>
+      ['getCoordinate(tcActor, "x")', generator.ORDER_FUNCTION_CALL];
+    generator.forBlock.tc_y_position = () =>
+      ['getCoordinate(tcActor, "y")', generator.ORDER_FUNCTION_CALL];
+    generator.forBlock.tc_direction = () =>
+      ['getDirection(tcActor)', generator.ORDER_FUNCTION_CALL];
+    generator.forBlock.tc_say_for = (block) =>
+      `await sayFor(tcActor, ${textCode(block, 'TEXT')}, ${textCode(block, 'SECONDS')}, tcRunner);\n`;
+    generator.forBlock.tc_say = (block) =>
+      `say(tcActor, ${textCode(block, 'TEXT')});\n`;
+    generator.forBlock.tc_costume = (block) =>
+      `setCostume(tcActor, ${JSON.stringify(block.getFieldValue('COSTUME'))});\n`;
+    generator.forBlock.tc_next_costume = () => 'nextCostume(tcActor);\n';
+    generator.forBlock.tc_backdrop = (block) =>
+      `setBackdrop(${JSON.stringify(block.getFieldValue('BACKDROP'))});\n`;
+    generator.forBlock.tc_next_backdrop = () => 'nextBackdrop();\n';
+    generator.forBlock.tc_change_size = (block) =>
+      `changeSize(tcActor, ${textCode(block, 'VALUE')});\n`;
+    generator.forBlock.tc_set_size = (block) =>
+      `setSize(tcActor, ${textCode(block, 'VALUE')});\n`;
+    generator.forBlock.tc_show_actor = () => 'setVisible(tcActor, true);\n';
+    generator.forBlock.tc_hide_actor = () => 'setVisible(tcActor, false);\n';
+    generator.forBlock.tc_layer = (block) =>
+      `setLayer(tcActor, ${JSON.stringify(block.getFieldValue('LAYER'))});\n`;
+    generator.forBlock.tc_play_sound = (block) =>
+      `playSound(${JSON.stringify(block.getFieldValue('SOUND'))});\n`;
+    generator.forBlock.tc_stop_sounds = () => 'stopSounds();\n';
+    generator.forBlock.tc_wait = (block) =>
+      `await waitSeconds(${textCode(block, 'SECONDS')}, tcRunner);\n`;
     generator.forBlock.tc_repeat = (block) => {
       const repeats = Math.max(0, Math.min(100, Number(block.getFieldValue('TIMES')) || 0));
-      return `for (let tc_repeat_i = 0; tc_repeat_i < ${repeats}; tc_repeat_i++) {\n  tcLoopGuard();\n  markRepeat();\n${blockCode(block, 'DO')}}\n`;
+      return `for (let tc_repeat_i = 0; tc_repeat_i < ${repeats} && runnerActive(tcRunner); tc_repeat_i++) {\n  tcLoopGuard();\n${blockCode(block, 'DO')}  await waitFrame(tcRunner);\n}\n`;
+    };
+    generator.forBlock.tc_forever = (block) =>
+      `await runForever(tcActor, tcRunner, async function(tcActor, tcRunner) {\n${blockCode(block, 'DO')}});\n`;
+    generator.forBlock.tc_repeat_until = (block) => {
+      const condition = generator.valueToCode(block, 'CONDITION', generator.ORDER_NONE) || 'false';
+      return `while (!(${condition}) && runnerActive(tcRunner)) {\n  tcLoopGuard();\n${blockCode(block, 'DO')}  await waitFrame(tcRunner);\n}\n`;
+    };
+    generator.forBlock.tc_wait_until = (block) => {
+      const condition = generator.valueToCode(block, 'CONDITION', generator.ORDER_NONE) || 'false';
+      return `while (!(${condition}) && runnerActive(tcRunner)) { await waitFrame(tcRunner); }\n`;
+    };
+    generator.forBlock.tc_stop = (block) =>
+      `stopRunner(${JSON.stringify(block.getFieldValue('MODE'))}, tcActor, tcRunner);\n`;
+    generator.forBlock.tc_reset_game = () => 'resetGame(true);\n';
+    generator.forBlock.tc_create_clone = (block) =>
+      `createClone(${JSON.stringify(block.getFieldValue('TARGET'))}, tcActor);\n`;
+    generator.forBlock.tc_delete_clone = () => 'deleteClone(tcActor);\n';
+    generator.forBlock.tc_touching = (block) =>
+      [`isTouchingFor(tcActor, ${JSON.stringify(block.getFieldValue('TARGET'))})`, generator.ORDER_FUNCTION_CALL];
+    generator.forBlock.tc_touching_entity = (block) =>
+      [`isTouchingFor(tcActor, ${JSON.stringify(block.getFieldValue('TARGET'))})`, generator.ORDER_FUNCTION_CALL];
+    generator.forBlock.tc_distance_to = (block) =>
+      [`distanceTo(tcActor, ${JSON.stringify(block.getFieldValue('TARGET'))})`, generator.ORDER_FUNCTION_CALL];
+    generator.forBlock.tc_key_pressed = (block) =>
+      [`isKeyPressed(${JSON.stringify(block.getFieldValue('KEY'))})`, generator.ORDER_FUNCTION_CALL];
+    generator.forBlock.tc_timer = () => ['timerSeconds()', generator.ORDER_FUNCTION_CALL];
+    generator.forBlock.tc_reset_timer = () => 'resetTimer();\n';
+    generator.forBlock.tc_variable_set = (block) => {
+      const model = block.workspace.getVariableById(block.getFieldValue('VAR'));
+      const value = generator.valueToCode(block, 'VALUE', generator.ORDER_NONE) || '0';
+      return `setVariableFor(${JSON.stringify(model ? model.name : 'item')}, ${value}, tcActor, ${JSON.stringify(model && model.type === 'local')});\n`;
+    };
+    generator.forBlock.tc_variable_change = (block) => {
+      const model = block.workspace.getVariableById(block.getFieldValue('VAR'));
+      return `changeVariableFor(${JSON.stringify(model ? model.name : 'item')}, ${textCode(block, 'VALUE')}, tcActor, ${JSON.stringify(model && model.type === 'local')});\n`;
+    };
+    generator.forBlock.tc_variable_show = (block) => {
+      const model = block.workspace.getVariableById(block.getFieldValue('VAR'));
+      return `showVariable(${JSON.stringify(model ? model.name : 'item')}, tcActor, ${JSON.stringify(model && model.type === 'local')});\n`;
+    };
+    generator.forBlock.tc_variable_hide = (block) => {
+      const model = block.workspace.getVariableById(block.getFieldValue('VAR'));
+      return `hideVariable(${JSON.stringify(model ? model.name : 'item')}, tcActor, ${JSON.stringify(model && model.type === 'local')});\n`;
+    };
+    generator.forBlock.variables_get = (block) => {
+      const model = block.workspace.getVariableById(block.getFieldValue('VAR'));
+      return [`getVariableFor(${JSON.stringify(model ? model.name : 'item')}, tcActor, ${JSON.stringify(model && model.type === 'local')})`, generator.ORDER_FUNCTION_CALL];
+    };
+    generator.forBlock.variables_set = (block) => {
+      const model = block.workspace.getVariableById(block.getFieldValue('VAR'));
+      const value = generator.valueToCode(block, 'VALUE', generator.ORDER_NONE) || '0';
+      return `setVariableFor(${JSON.stringify(model ? model.name : 'item')}, ${value}, tcActor, ${JSON.stringify(model && model.type === 'local')});\n`;
     };
     generator.forBlock.math_arithmetic = (block) => {
       const left = generator.valueToCode(block, 'A', generator.ORDER_ADDITION) || '0';
       const right = generator.valueToCode(block, 'B', generator.ORDER_ADDITION) || '0';
       const operation = block.getFieldValue('OP');
+      const symbols = { ADD: '+', MINUS: '-', MULTIPLY: '*', POWER: '**' };
       if (operation === 'DIVIDE') {
         return [`(Number(${right}) === 0 ? 0 : (Number(${left}) / Number(${right})))`, generator.ORDER_CONDITIONAL];
       }
-      const symbols = { ADD: '+', MINUS: '-', MULTIPLY: '*' };
+      if (operation === 'POWER') return [`(Number(${left}) ** Number(${right}))`, generator.ORDER_MULTIPLICATION];
       return [`(Number(${left}) ${symbols[operation] || '+'} Number(${right}))`, generator.ORDER_ADDITION];
+    };
+    generator.forBlock.math_modulo = (block) => {
+      const dividend = generator.valueToCode(block, 'DIVIDEND', generator.ORDER_MULTIPLICATION) || '0';
+      const divisor = generator.valueToCode(block, 'DIVISOR', generator.ORDER_MULTIPLICATION) || '1';
+      return [`(Number(${divisor}) === 0 ? 0 : Number(${dividend}) % Number(${divisor}))`, generator.ORDER_MULTIPLICATION];
+    };
+    const wrapProcedureDefinitions = () => {
+      if (typeof generator.finish !== 'function' || generator.finish.tcActorAware) return;
+      const original = generator.finish;
+      const wrapped = function (code) {
+        const result = original.call(this, code);
+        return result.replace(/(^|\n)([ \t]*)function ([^(]+)\(([^)]*)\) \{/g, (match, lineBreak, indent, name, parameters) =>
+          `${lineBreak}${indent}async function ${name}(tcActor, tcRunner${parameters.trim() ? `, ${parameters}` : ''}) {`);
+      };
+      wrapped.tcActorAware = true;
+      generator.finish = wrapped;
+    };
+    const wrapProcedureGenerators = () => {
+      ['procedures_callnoreturn', 'procedures_callreturn'].forEach((type) => {
+        const original = generator.forBlock[type];
+        if (typeof original !== 'function' || original.tcActorAware) return;
+        const wrapped = function (block) {
+          const result = original.call(this, block, generator);
+          const wrapCall = (code) => code.replace(/^(\s*)([\w$]+)\(([\s\S]*)\)(;?)\s*$/, (match, indent, name, args, semicolon) =>
+            `${indent}await ${name}(tcActor, tcRunner${args.trim() ? `, ${args}` : ''})${semicolon}`);
+          if (Array.isArray(result)) return [wrapCall(result[0]), result[1]];
+          return wrapCall(result);
+        };
+        wrapped.tcActorAware = true;
+        generator.forBlock[type] = wrapped;
+      });
+    };
+    if (typeof generator.init === 'function' && !generator.tcProcedureInitWrapped) {
+      const originalInit = generator.init;
+      generator.init = function (workspace) {
+        originalInit.call(this, workspace);
+        wrapProcedureDefinitions();
+        wrapProcedureGenerators();
+      };
+      generator.tcProcedureInitWrapped = true;
+    }
+    generator.forBlock.controls_repeat_ext = (block) => {
+      const repeats = generator.valueToCode(block, 'TIMES', generator.ORDER_NONE) || '0';
+      return `for (let tc_repeat_i = 0; tc_repeat_i < Math.min(100, Math.max(0, Number(${repeats}) || 0)); tc_repeat_i++) {\n  tcLoopGuard();\n  markRepeat();\n${blockCode(block, 'DO')}}\n`;
     };
     generator.forBlock.math_random_int = (block) => {
       const from = generator.valueToCode(block, 'FROM', generator.ORDER_NONE) || '0';
       const to = generator.valueToCode(block, 'TO', generator.ORDER_NONE) || '0';
       return [`randomInt(${from}, ${to})`, generator.ORDER_FUNCTION_CALL];
-    };
-    generator.forBlock.variables_get = (block) => {
-      const model = block.workspace.getVariableById(block.getFieldValue('VAR'));
-      return [`getVariable(${JSON.stringify(model ? model.name : 'puntos')})`, generator.ORDER_FUNCTION_CALL];
-    };
-    generator.forBlock.variables_set = (block) => {
-      const model = block.workspace.getVariableById(block.getFieldValue('VAR'));
-      const value = generator.valueToCode(block, 'VALUE', generator.ORDER_NONE) || '0';
-      return `setVariable(${JSON.stringify(model ? model.name : 'puntos')}, ${value});\n`;
     };
     return generator;
   }
@@ -726,39 +1160,71 @@
   function createToolbox() {
     const category = (name, colour, blocks) => ({
       kind: 'category', name, colour,
-      contents: blocks.map((type) => ({ kind: 'block', type }))
+      contents: blocks.map((type) => {
+        const inputs = {
+          tc_move_steps: { STEPS: 10 },
+          tc_turn: { DEGREES: 15 },
+          tc_go_to: { X: 0, Y: 0 },
+          tc_glide_to: { SECONDS: 1, X: 0, Y: 0 },
+          tc_point_direction: { DIRECTION: 90 },
+          tc_change_xy: { VALUE: 10 },
+          tc_set_xy: { VALUE: 0 },
+          tc_say_for: { TEXT: 'Hola', SECONDS: 2 },
+          tc_say: { TEXT: 'Hola' },
+          tc_change_size: { VALUE: 10 },
+          tc_set_size: { VALUE: 100 },
+          tc_wait: { SECONDS: 1 },
+          tc_repeat_until: { CONDITION: false },
+          tc_wait_until: { CONDITION: false },
+          tc_variable_set: { VALUE: 0 },
+          tc_variable_change: { VALUE: 1 }
+        }[type];
+        const block = { kind: 'block', type };
+        if (inputs) {
+          block.inputs = {};
+          Object.entries(inputs).forEach(([name, value]) => {
+            block.inputs[name] = typeof value === 'boolean'
+              ? { shadow: { type: 'logic_boolean', fields: { BOOL: value ? 'TRUE' : 'FALSE' } } }
+              : typeof value === 'number'
+                ? { shadow: { type: 'math_number', fields: { NUM: value } } }
+                : { shadow: { type: 'text', fields: { TEXT: value } } };
+          });
+        }
+        return block;
+      })
     });
     return {
       kind: 'categoryToolbox',
       contents: [
-        category('Inicio / Fin', '#8b5cf6', ['tc_on_start', 'tc_start_game', 'tc_end_game', 'tc_win_action', 'tc_lose_action']),
-        category('Eventos', '#a855f7', ['tc_when_key', 'tc_on_touch']),
-        category('Movimiento y acciones', '#3b82f6', [
-          'tc_move', 'tc_if_touch', 'tc_touching', 'tc_respawn', 'tc_projectile',
-          'tc_aim_at', 'tc_advance', 'tc_patrol_x', 'tc_bounce',
-          'tc_touching_entity', 'tc_remove_entity'
+        category('Movimiento', '#3b82f6', [
+          'tc_move_steps', 'tc_turn', 'tc_go_to', 'tc_glide_to', 'tc_point_direction',
+          'tc_point_towards', 'tc_change_xy', 'tc_set_xy', 'tc_bounce_edge',
+          'tc_rotation_style', 'tc_x_position', 'tc_y_position', 'tc_direction'
         ]),
-        category('Economía y recursos', '#d97706', [
-          'tc_coin_spawner', 'tc_set_resource', 'tc_change_resource', 'tc_if_currency'
+        category('Apariencia', '#8b5cf6', [
+          'tc_say_for', 'tc_say', 'tc_costume', 'tc_next_costume', 'tc_backdrop',
+          'tc_next_backdrop', 'tc_change_size', 'tc_set_size', 'tc_show_actor',
+          'tc_hide_actor', 'tc_layer'
         ]),
-        category('Condicionales y lógica', '#22a06b', [
-          'controls_if', 'logic_compare', 'logic_operation', 'logic_negate', 'logic_boolean'
+        category('Sonido', '#d946ef', ['tc_play_sound', 'tc_stop_sounds']),
+        category('Eventos', '#facc15', [
+          'tc_when_flag', 'tc_when_key', 'tc_when_click', 'tc_when_receive',
+          'tc_broadcast', 'tc_broadcast_wait'
         ]),
-        { kind: 'category', name: 'Variables', colour: '#d34a91', custom: 'VARIABLE' },
-        category('Matemáticas', '#f59e0b', [
-          'math_number', 'math_arithmetic', 'math_random_int'
+        category('Control', '#fb923c', [
+          'tc_wait', 'tc_repeat', 'tc_forever', 'tc_repeat_until', 'controls_if',
+          'tc_wait_until', 'tc_stop', 'tc_reset_game', 'tc_when_clone',
+          'tc_create_clone', 'tc_delete_clone'
         ]),
-        category('Bucles y comportamiento enemigo', '#60a5fa', [
-          'tc_forever', 'tc_repeat', 'tc_enemy_routine', 'tc_reload_ammo', 'tc_defend_from_projectile'
+        category('Sensores', '#38bdf8', [
+          'tc_touching', 'tc_distance_to', 'tc_key_pressed', 'tc_timer', 'tc_reset_timer'
         ]),
-        category('Acciones con teclas', '#c2415d', ['tc_key_shoot', 'tc_key_build_wall', 'tc_key_temp_wall']),
-        category('Vidas, munición y HUD', '#d34a91', [
-          'tc_set_stat', 'tc_change_stat', 'tc_show_stat', 'tc_actor_status'
+        category('Operadores', '#22c55e', [
+          'math_number', 'math_arithmetic', 'math_modulo', 'math_round', 'math_random_int',
+          'logic_compare', 'logic_operation', 'logic_negate', 'logic_boolean', 'text_join', 'text'
         ]),
-        category('Mensajes y diálogos', '#14b8a6', ['tc_show', 'tc_dialogue', 'text']),
-        category('Menús interactivos', '#f97316', [
-          'tc_create_menu', 'tc_menu_option', 'tc_menu_choice'
-        ])
+        { kind: 'category', name: 'Variables', colour: '#f97316', custom: 'TC_VARIABLES' },
+        { kind: 'category', name: 'Mis Bloques', colour: '#ec4899', custom: 'PROCEDURE' }
       ]
     };
   }
@@ -776,6 +1242,22 @@
       grid: { spacing: 24, length: 3, colour: '#dce1ec', snap: true },
       zoom: { controls: true, wheel: true, startScale: 0.9, maxScale: 1.4, minScale: 0.55 },
       move: { scrollbars: true, drag: true, wheel: true }
+    });
+    workspace.registerToolboxCategoryCallback('TC_VARIABLES', variableFlyout);
+    workspace.registerButtonCallback('TC_CREATE_VARIABLE', () => {
+      const name = window.prompt('Nombre de la variable:');
+      if (name === null || !name.trim()) return;
+      const local = window.confirm('¿La variable será solo para este objeto?\nAceptar: solo este objeto · Cancelar: global');
+      try {
+        workspace.createVariable(name.trim(), local ? 'local' : 'global');
+        workspace.refreshToolboxSelection();
+      } catch (error) {
+        window.Swal.fire({
+          icon: 'warning',
+          title: 'No se pudo crear la variable',
+          text: error.message || 'Usa un nombre de variable diferente.'
+        });
+      }
     });
 
     const previewPanel = document.getElementById('game-preview-panel');
@@ -855,6 +1337,28 @@
       if (!completed) updateIncompleteMessage();
     });
     restoreProgress(generator);
+  }
+
+  function variableFlyout() {
+    const contents = [{ kind: 'button', text: 'Crear una variable', callbackKey: 'TC_CREATE_VARIABLE' }];
+    workspace.getAllVariables().forEach((variable) => {
+      contents.push({
+        kind: 'block',
+        type: 'tc_variable_set',
+        fields: { VAR: variable.getId() },
+        inputs: { VALUE: { shadow: { type: 'math_number', fields: { NUM: 0 } } } }
+      });
+      contents.push({
+        kind: 'block',
+        type: 'tc_variable_change',
+        fields: { VAR: variable.getId() },
+        inputs: { VALUE: { shadow: { type: 'math_number', fields: { NUM: 1 } } } }
+      });
+      contents.push({ kind: 'block', type: 'tc_variable_show', fields: { VAR: variable.getId() } });
+      contents.push({ kind: 'block', type: 'tc_variable_hide', fields: { VAR: variable.getId() } });
+      contents.push({ kind: 'block', type: 'variables_get', fields: { VAR: variable.getId() } });
+    });
+    return contents;
   }
 
   function updateProgram(generator) {

@@ -46,6 +46,9 @@
     enemy: { ...enemyPoint, radius: Number(configuredEnemy && configuredEnemy.radius) || 17 }
   };
   const variables = { puntos: 0, vidas: 3, monedas: 0, municion: 6, municion_max: 6 };
+  const initialGlobalVariables = initialWorld.variables && typeof initialWorld.variables === 'object'
+    ? { ...initialWorld.variables }
+    : {};
   const metrics = {
     keyTriggered: false,
     directionsMoved: new Set(),
@@ -83,10 +86,23 @@
     currentEventKey: null,
     currentCollision: null
   };
+  const stageActor = {
+    id: 'tc-stage',
+    kind: 'stage',
+    active: true,
+    visible: true,
+    size: 100,
+    localVariables: {},
+    image: 'fondo',
+    x: 0,
+    y: 0
+  };
   let currentActor;
   let currentTouched = null;
+  let mousePosition = { x: 0, y: 0 };
   let nextActorId = 0;
   const worldObjects = {
+    stage: [stageActor],
     player: [],
     coin: [],
     wall: [],
@@ -107,10 +123,20 @@
   const pendingMenuOptions = [];
   const objectiveListeners = new Set();
   const runListeners = new Set();
+  const eventHandlers = new Map();
+  const runners = new Set();
+  const timers = new Map();
+  const runnerCancelled = new Error('Ejecución detenida');
+  const activeSounds = new Set();
+  const messageQueue = [];
   let audioContext;
   let codeToRun = '';
   let loopIterations = 0;
   let nextMenuOptionY = 0;
+  let runGeneration = 0;
+  let animationFrameId = null;
+  let timerStartedAt = performance.now();
+  let stageBackdrop = 'fondo';
 
   function decorateActor(kind, actor, isSpawned = false) {
     actor.id = `tc-${kind}-${++nextActorId}`;
@@ -130,9 +156,17 @@
     actor.creado_por = actor.creado_por || '';
     actor.cooldown = {};
     actor.patrol = null;
-    actor.bounce = 'both';
+    actor.bounce = 'none';
     actor.status = '';
     actor.statusUntil = 0;
+    actor.visible = actor.visible !== false;
+    actor.size = Number.isFinite(Number(actor.size)) ? Number(actor.size) : 100;
+    actor.rotationStyle = actor.rotationStyle || 'all-around';
+    actor.costumeIndex = Number(actor.costumeIndex) || 0;
+    actor.layer = Number(actor.layer) || 0;
+    actor.localVariables = actor.localVariables && typeof actor.localVariables === 'object'
+      ? { ...actor.localVariables }
+      : {};
     actor.reloadAt = 0;
     actor.defenseAt = 0;
     actor.contactDamageAt = 0;
@@ -209,6 +243,8 @@
       gain.gain.setValueAtTime(0.06, audioContext.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + duration);
       oscillator.connect(gain).connect(audioContext.destination);
+      activeSounds.add(oscillator);
+      oscillator.addEventListener('ended', () => activeSounds.delete(oscillator), { once: true });
       oscillator.start();
       oscillator.stop(audioContext.currentTime + duration);
     } catch (error) {
@@ -254,7 +290,13 @@
 
   function registerKey(key, callback) {
     const handlers = keys.get(key) || [];
-    handlers.push(callback);
+    handlers.push({ actor: entities.player, callback, asynchronous: false });
+    keys.set(key, handlers);
+  }
+
+  function registerKeyFor(target, key, callback) {
+    const handlers = keys.get(key) || [];
+    handlers.push({ target, callback, asynchronous: true });
     keys.set(key, handlers);
   }
 
@@ -264,6 +306,85 @@
 
   function registerTick(callback) {
     tickHandlers.push(callback);
+  }
+
+  function registerEvent(type, target, value, callback) {
+    const handlers = eventHandlers.get(type) || [];
+    handlers.push({ target, value: String(value), callback });
+    eventHandlers.set(type, handlers);
+  }
+
+  function actorKind(target, source = null) {
+    if (target === 'self') return source ? source.kind : 'player';
+    return target === 'fondo' ? 'stage' : target;
+  }
+
+  function actorsForEventTarget(target, source = null) {
+    const kind = actorKind(target, source);
+    if (kind === 'stage') return [stageActor];
+    if (kind === 'projectile') return state.projectiles.filter((actor) => actor.active !== false);
+    return (worldObjects[kind] || []).filter((actor) => actor.active !== false);
+  }
+
+  function launchRunner(callback, actor) {
+    const runner = { generation: runGeneration, stopped: false, actor };
+    runners.add(runner);
+    runner.done = Promise.resolve()
+      .then(() => callback(actor, runner))
+      .catch((error) => {
+        if (runnerActive(runner)) {
+          console.error('Error en el programa de bloques:', error);
+          state.running = false;
+          setRunButtonRunning(false);
+        }
+      })
+      .finally(() => runners.delete(runner));
+    return runner;
+  }
+
+  function runnerActive(runner) {
+    return Boolean(runner && !runner.stopped && runner.generation === runGeneration && state.running);
+  }
+
+  function stopRunner(mode, actor, runner) {
+    if (mode === 'all') {
+      resetGame(false);
+      return;
+    }
+    if (runner) runner.stopped = true;
+    if (mode === 'others') {
+      runners.forEach((other) => {
+        if (other.actor === actor && other !== runner) other.stopped = true;
+      });
+    }
+  }
+
+  function waitMilliseconds(milliseconds, runner) {
+    if (!runnerActive(runner)) return Promise.reject(runnerCancelled);
+    return new Promise((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        timers.delete(timeout);
+        if (runnerActive(runner)) resolve(true);
+        else reject(runnerCancelled);
+      }, Math.max(0, milliseconds));
+      timers.set(timeout, () => reject(runnerCancelled));
+    });
+  }
+
+  function waitSeconds(seconds, runner) {
+    return waitMilliseconds(Math.max(0, Math.min(3600, Number(seconds) || 0) * 1000), runner);
+  }
+
+  function waitFrame(runner) {
+    return waitMilliseconds(16, runner);
+  }
+
+  async function runForever(actor, runner, callback) {
+    while (runnerActive(runner)) {
+      await callback(actor, runner);
+      if (!runnerActive(runner)) break;
+      await waitFrame(runner);
+    }
   }
 
   function guardLoop() {
@@ -291,14 +412,20 @@
   }
 
   function actorsForTarget(target) {
+    if (target === 'mouse') return [mousePosition];
+    if (target === 'edge') return [];
     if (target === 'projectile-player') return state.projectiles.filter((item) => item.active && item.origen === 'jugador');
     if (target === 'projectile-enemy') return state.projectiles.filter((item) => item.active && item.origen === 'enemigo');
     const kind = normalizedKind(target);
+    if (kind === 'stage') return [stageActor];
+    if (kind === 'projectile') return state.projectiles;
     return worldObjects[kind] || [];
   }
 
   function actorPosition(actor) {
     if (typeof actor === 'string') {
+      if (actor === 'mouse') return mousePosition;
+      if (actor === 'stage') return { x: 0, y: 0 };
       if (actor === 'player') return { x: state.x, y: state.y };
       return (worldObjects[actor] || []).find((item) => item.active !== false) || null;
     }
@@ -313,13 +440,17 @@
       const wall = first.kind === 'wall' ? first : second;
       const circle = wall === first ? second : first;
       const position = actorPosition(circle);
-      const radius = Number(circle.radius) || 8;
-      const nearestX = Math.max(wall.x - wall.width / 2, Math.min(position.x, wall.x + wall.width / 2));
-      const nearestY = Math.max(wall.y - wall.height / 2, Math.min(position.y, wall.y + wall.height / 2));
+      const wallScale = (Number(wall.size) || 100) / 100;
+      const radius = (Number(circle.radius) || 8) * (Number(circle.size) || 100) / 100;
+      const halfWidth = wall.width * wallScale / 2;
+      const halfHeight = wall.height * wallScale / 2;
+      const nearestX = Math.max(wall.x - halfWidth, Math.min(position.x, wall.x + halfWidth));
+      const nearestY = Math.max(wall.y - halfHeight, Math.min(position.y, wall.y + halfHeight));
       return Math.hypot(position.x - nearestX, position.y - nearestY) < radius;
     }
     return Math.hypot(firstPosition.x - secondPosition.x, firstPosition.y - secondPosition.y)
-      < (Number(first.radius) || 8) + (Number(second.radius) || 8);
+      < (Number(first.radius) || 8) * (Number(first.size) || 100) / 100 +
+        (Number(second.radius) || 8) * (Number(second.size) || 100) / 100;
   }
 
   function withActor(actor, callback, touched = null) {
@@ -493,6 +624,209 @@
     actor.directionY = dy / length;
   }
 
+  function pointDirection(actor, degrees) {
+    if (!actor || actor.kind === 'stage') return;
+    const radians = (Number(degrees) || 0) * Math.PI / 180;
+    actor.directionX = Math.sin(radians);
+    actor.directionY = -Math.cos(radians);
+  }
+
+  function pointTowards(actor, targetName) {
+    if (targetName === 'mouse') {
+      const dx = mousePosition.x - actor.x;
+      const dy = mousePosition.y - actor.y;
+      const length = Math.hypot(dx, dy) || 1;
+      actor.directionX = dx / length;
+      actor.directionY = dy / length;
+      return;
+    }
+    withActor(actor, () => aimToward(targetName));
+  }
+
+  function getDirection(actor) {
+    if (!actor) return 90;
+    return ((Math.atan2(actor.directionX, -actor.directionY) * 180 / Math.PI) + 360) % 360;
+  }
+
+  function updatePlayerPosition(actor) {
+    if (actor === entities.player) {
+      state.x = actor.x;
+      state.y = actor.y;
+    }
+  }
+
+  function setCoordinate(actor, axis, value) {
+    if (!actor || actor.kind === 'stage' || !Number.isFinite(Number(value))) return;
+    const limit = axis === 'x' ? canvas.width : canvas.height;
+    actor[axis] = Math.max(0, Math.min(limit, Number(value)));
+    updatePlayerPosition(actor);
+  }
+
+  function changeCoordinate(actor, axis, value) {
+    if (!actor || actor.kind === 'stage') return;
+    setCoordinate(actor, axis, Number(actor[axis]) + (Number(value) || 0));
+  }
+
+  function getCoordinate(actor, axis) {
+    return actor && Number.isFinite(Number(actor[axis])) ? Number(actor[axis]) : 0;
+  }
+
+  function moveSteps(actor, steps) {
+    if (!actor || actor.kind === 'stage') return;
+    const distance = Math.max(-2000, Math.min(2000, Number(steps) || 0)) * 4;
+    const nextX = actor.x + actor.directionX * distance;
+    const nextY = actor.y + actor.directionY * distance;
+    if (actor.bounce === 'edge') {
+      if (nextX < 18 || nextX > canvas.width - 18) actor.directionX *= -1;
+      if (nextY < 18 || nextY > canvas.height - 18) actor.directionY *= -1;
+    }
+    const next = {
+      kind: actor.kind,
+      active: true,
+      x: Math.max(18, Math.min(canvas.width - 18, nextX)),
+      y: Math.max(18, Math.min(canvas.height - 18, nextY)),
+      radius: actor.radius,
+      size: actor.size
+    };
+    const wall = worldObjects.wall.find((item) => item.active !== false && overlaps(next, item));
+    if (wall) {
+      currentTouched = wall;
+      if (actor.bounce === 'wall' || actor.bounce === 'both') {
+        actor.directionX *= -1;
+        actor.directionY *= -1;
+      }
+      return;
+    }
+    actor.x = next.x;
+    actor.y = next.y;
+    updatePlayerPosition(actor);
+    if (actor === entities.player && state.running) metrics.moved = true;
+  }
+
+  function turnActor(actor, direction, degrees) {
+    const sign = direction === 'left' ? -1 : 1;
+    pointDirection(actor, getDirection(actor) + sign * (Number(degrees) || 0));
+  }
+
+  function goToActor(actor, position, x, y) {
+    if (!actor || actor.kind === 'stage') return;
+    if (position === 'random') {
+      actor.x = randomInt(20, canvas.width - 20);
+      actor.y = randomInt(20, canvas.height - 20);
+    } else if (position === 'player' || position === 'enemy') {
+      const target = resolveActor(position);
+      if (target) {
+        actor.x = target.x;
+        actor.y = target.y;
+      }
+    } else {
+      actor.x = Math.max(0, Math.min(canvas.width, Number(x) || 0));
+      actor.y = Math.max(0, Math.min(canvas.height, Number(y) || 0));
+    }
+    updatePlayerPosition(actor);
+  }
+
+  async function glideActor(actor, seconds, position, x, y, runner) {
+    if (!actor || actor.kind === 'stage') return;
+    const start = { x: actor.x, y: actor.y };
+    const target = position === 'random'
+      ? { x: randomInt(20, canvas.width - 20), y: randomInt(20, canvas.height - 20) }
+      : { x: Math.max(0, Math.min(canvas.width, Number(x) || 0)), y: Math.max(0, Math.min(canvas.height, Number(y) || 0)) };
+    const duration = Math.max(0, Math.min(60, Number(seconds) || 0)) * 1000;
+    const startedAt = performance.now();
+    do {
+      if (!runnerActive(runner)) return;
+      const progress = duration ? Math.min(1, (performance.now() - startedAt) / duration) : 1;
+      actor.x = start.x + (target.x - start.x) * progress;
+      actor.y = start.y + (target.y - start.y) * progress;
+      updatePlayerPosition(actor);
+      if (progress >= 1) break;
+      if (!await waitFrame(runner)) return;
+    } while (true);
+  }
+
+  function bounceAtEdge(actor) {
+    if (!actor) return;
+    actor.bounce = 'edge';
+    if (actor.x <= 18 || actor.x >= canvas.width - 18) actor.directionX *= -1;
+    if (actor.y <= 18 || actor.y >= canvas.height - 18) actor.directionY *= -1;
+  }
+
+  function setRotationStyle(actor, style) {
+    if (actor) actor.rotationStyle = style;
+  }
+
+  function say(actor, text) {
+    if (!actor) return;
+    actor.status = String(text).slice(0, 120);
+    actor.statusUntil = Infinity;
+  }
+
+  async function sayFor(actor, text, seconds, runner) {
+    say(actor, text);
+    await waitSeconds(seconds, runner);
+    if (actor && actor.status === String(text).slice(0, 120)) {
+      actor.status = '';
+      actor.statusUntil = 0;
+    }
+  }
+
+  function setCostume(actor, costume) {
+    if (!actor || actor.kind === 'stage') return;
+    actor.image = costume === 'default' ? actor.kind : costume;
+  }
+
+  function nextCostume(actor) {
+    if (!actor) return;
+    const options = ['jugador', 'enemigo', 'moneda', 'pared', 'meta', 'proyectil'];
+    actor.costumeIndex = (actor.costumeIndex + 1) % options.length;
+    actor.image = options[actor.costumeIndex];
+  }
+
+  function setBackdrop(backdrop) {
+    stageBackdrop = backdrop === 'default' ? 'fondo' : backdrop;
+  }
+
+  function nextBackdrop() {
+    stageBackdrop = stageBackdrop === 'fondo' ? 'default' : 'fondo';
+  }
+
+  function changeSize(actor, amount) {
+    setSize(actor, (actor && Number(actor.size) || 100) + (Number(amount) || 0));
+  }
+
+  function setSize(actor, size) {
+    if (actor) actor.size = Math.max(10, Math.min(500, Number(size) || 100));
+  }
+
+  function setVisible(actor, visible) {
+    if (actor) actor.visible = Boolean(visible);
+  }
+
+  function setLayer(actor, layer) {
+    if (actor) actor.layer = layer === 'front' ? 1 : -1;
+  }
+
+  function playSound(name) {
+    const frequencies = { recoger: 760, golpe: 190, disparo: 540, victoria: 880 };
+    sound(frequencies[name] || 440, 0.12);
+  }
+
+  function stopSounds() {
+    activeSounds.forEach((oscillator) => {
+      try { oscillator.stop(); } catch (error) { /* The oscillator may already have stopped. */ }
+    });
+    activeSounds.clear();
+  }
+
+  function timerSeconds() {
+    return Math.max(0, (performance.now() - timerStartedAt) / 1000);
+  }
+
+  function resetTimer() {
+    timerStartedAt = performance.now();
+  }
+
   function advanceActor(steps) {
     const actor = currentActor || entities.player;
     const position = actorPosition(actor);
@@ -551,6 +885,139 @@
     return actorsForTarget(target).some((other) => other !== actor && overlaps(actor, other));
   }
 
+  function isTouchingFor(actor, target) {
+    if (!actor) return false;
+    if (target === 'edge') {
+      return actor.x <= 18 || actor.x >= canvas.width - 18 ||
+        actor.y <= 18 || actor.y >= canvas.height - 18;
+    }
+    if (target === 'mouse') return overlaps(actor, { ...mousePosition, radius: 4, active: true });
+    return actorsForTarget(target).some((other) => other !== actor && overlaps(actor, other));
+  }
+
+  function distanceTo(actor, targetName) {
+    const target = targetName === 'mouse' ? mousePosition : resolveActor(targetName);
+    if (!actor || !target) return Infinity;
+    return Math.hypot(actor.x - target.x, actor.y - target.y);
+  }
+
+  function isKeyPressed(key) {
+    return pressedKeys.has(key);
+  }
+
+  function cloneEventHandlers(actor) {
+    (eventHandlers.get('clone') || []).forEach((handler) => {
+      if (actorKind(handler.target, actor) === actor.kind) launchRunner(handler.callback, actor);
+    });
+  }
+
+  function createClone(target, actor) {
+    const source = actor || currentActor || entities.player;
+    const kind = actorKind(target, source);
+    if (kind === 'stage') return null;
+    if (kind === 'projectile') {
+      if (state.projectiles.filter((projectile) => projectile.active !== false).length >= 100) {
+        showActorStatus('Hay demasiados proyectiles', 'self', 1.5);
+        return null;
+      }
+      const projectile = {
+        ...source,
+        id: `tc-projectile-${++nextActorId}`,
+        kind: 'projectile',
+        active: true,
+        isClone: true,
+        origen: source.kind === 'enemy' ? 'enemigo' : 'jugador',
+        ownerId: source.id,
+        radius: 6,
+        image: 'proyectil',
+        speed: 0,
+        dx: 0,
+        dy: 0,
+        localVariables: { ...(source.localVariables || {}) },
+        x: source.x,
+        y: source.y
+      };
+      state.projectiles.push(projectile);
+      cloneEventHandlers(projectile);
+      return projectile;
+    }
+    const sourceEntity = kind === source.kind
+      ? source
+      : actorsForEventTarget(kind)[0];
+    if (!sourceEntity || !worldObjects[kind]) return null;
+    const limits = { coin: 30, wall: 50, enemy: 20, player: 10, goal: 10 };
+    const limit = limits[kind] || 100;
+    if (worldObjects[kind].filter((item) => item.active !== false).length >= limit) {
+      withActor(source, () => showActorStatus(`Máximo de ${kind} alcanzado`, 'self', 1.5));
+      return null;
+    }
+    const clone = addWorldActor(kind, {
+      ...sourceEntity,
+      x: source.x,
+      y: source.y,
+      localVariables: { ...(sourceEntity.localVariables || {}) },
+      origen: source.id
+    }, true);
+    clone.isClone = true;
+    cloneEventHandlers(clone);
+    return clone;
+  }
+
+  function deleteClone(actor) {
+    if (actor && actor.isClone) actor.active = false;
+  }
+
+  function broadcast(message, actor, runner, waitForHandlers) {
+    const normalizedMessage = String(message);
+    messageQueue.push(normalizedMessage);
+    const tasks = [];
+    (eventHandlers.get('receive') || []).forEach((handler) => {
+      if (handler.value !== normalizedMessage) return;
+      actorsForEventTarget(handler.target, actor).forEach((targetActor) => {
+        tasks.push(launchRunner(handler.callback, targetActor));
+      });
+    });
+    const finish = Promise.all(tasks.map((task) => task.done)).finally(() => {
+      const index = messageQueue.indexOf(normalizedMessage);
+      if (index >= 0) messageQueue.splice(index, 1);
+    });
+    return waitForHandlers && runnerActive(runner) ? finish : undefined;
+  }
+
+  function localStore(actor) {
+    if (!actor.localVariables || typeof actor.localVariables !== 'object') actor.localVariables = {};
+    return actor.localVariables;
+  }
+
+  function getVariableFor(name, actor, local) {
+    if (local) return actor ? Number(localStore(actor)[name]) || 0 : 0;
+    return getVariable(name);
+  }
+
+  function setVariableFor(name, value, actor, local) {
+    if (local) {
+      if (!actor || !Number.isFinite(Number(value))) return;
+      localStore(actor)[name] = Number(value);
+      updateHud();
+      return;
+    }
+    setVariable(name, value);
+  }
+
+  function changeVariableFor(name, amount, actor, local) {
+    setVariableFor(name, getVariableFor(name, actor, local) + (Number(amount) || 0), actor, local);
+  }
+
+  function showVariable(name, actor, local) {
+    const key = `variable:${local && actor ? actor.id : 'global'}:${name}`;
+    hudWidgets.set(key, { variable: name, actor, local, visible: true });
+  }
+
+  function hideVariable(name, actor, local) {
+    const key = `variable:${local && actor ? actor.id : 'global'}:${name}`;
+    hudWidgets.delete(key);
+  }
+
   function dispatchTouch(target, actor, touched) {
     const handlers = touchHandlers.get(target) || [];
     handlers.forEach((handler) => withActor(actor, () => executeSafely(handler), touched));
@@ -601,7 +1068,7 @@
         ? worldObjects.enemy.filter((actor) => actor.active !== false)
         : [player];
       for (const target of targets) {
-        if (!overlaps(projectile, target)) continue;
+        if (target.id === projectile.ownerId || !overlaps(projectile, target)) continue;
         const key = `${projectile.id}:${target.id}`;
         contacts.add(key);
         state.currentCollision = target.kind;
@@ -846,8 +1313,7 @@
 
   function loseGame(action) {
     if (action === 'restart') {
-      reset();
-      startGame();
+      resetGame(true);
       return;
     }
     endGame('game_over');
@@ -860,7 +1326,6 @@
       setStat(name, numericValue);
       return;
     }
-    if (!Object.prototype.hasOwnProperty.call(variables, name)) return;
     variables[name] = numericValue;
     state.points = variables.puntos;
     if (name === 'puntos' && numericValue > 0 && state.currentCollision === 'coin') {
@@ -950,21 +1415,35 @@
     if (handler) executeSafely(handler);
   }
 
+  function setRunButtonRunning(running) {
+    const button = document.getElementById('run-button');
+    button.innerHTML = running
+      ? '<span aria-hidden="true">■</span> Detener'
+      : '<span aria-hidden="true">▶</span> Probar <kbd>Espacio</kbd>';
+    button.title = running ? 'Detener ejecución' : 'Probar (Espacio)';
+    button.setAttribute('aria-label', running ? 'Detener ejecución' : 'Probar');
+  }
+
   function startGame() {
     state.ended = false;
     state.running = true;
+    setRunButtonRunning(true);
     state.lastRun = performance.now();
     for (const callback of startHandlers) executeSafely(callback);
+    (eventHandlers.get('flag') || []).forEach((handler) => {
+      actorsForEventTarget(handler.target).forEach((actor) => launchRunner(handler.callback, actor));
+    });
     runListeners.forEach((listener) => listener());
     notifyObjectives();
     sound(620);
+    if (animationFrameId === null) animationFrameId = window.requestAnimationFrame(frame);
   }
 
   function endGame(result) {
     if (result === 'victoria' && metrics.goalReached) metrics.goalMessage = true;
     state.running = false;
     state.ended = true;
-    document.getElementById('run-button').innerHTML = '<span aria-hidden="true">▶</span> Probar <kbd>Espacio</kbd>';
+    setRunButtonRunning(false);
     state.message = result === 'victoria' ? '¡Victoria!' : 'Game Over';
     state.messageUntil = Infinity;
     if (result === 'game_over') metrics.gameOver = true;
@@ -979,6 +1458,7 @@
     } catch (error) {
       console.error('Error en el programa de bloques:', error);
       state.running = false;
+      setRunButtonRunning(false);
     }
   }
 
@@ -987,6 +1467,7 @@
     keys.clear();
     startHandlers.length = 0;
     tickHandlers.length = 0;
+    eventHandlers.clear();
     touchHandlers.clear();
     coinSpawners.length = 0;
     enemyRoutines.length = 0;
@@ -1000,6 +1481,15 @@
     loopIterations = 0;
     try {
       const execute = new Function(
+        'registerEvent', 'registerKeyFor', 'runnerActive', 'waitSeconds', 'waitFrame', 'runForever',
+        'stopRunner', 'resetGame', 'broadcast', 'createClone', 'deleteClone',
+        'moveSteps', 'turnActor', 'goToActor', 'glideActor', 'pointDirection', 'pointTowards',
+        'changeCoordinate', 'setCoordinate', 'getCoordinate', 'getDirection', 'bounceAtEdge',
+        'setRotationStyle', 'say', 'sayFor', 'setCostume', 'nextCostume', 'setBackdrop',
+        'nextBackdrop', 'changeSize', 'setSize', 'setVisible', 'setLayer', 'playSound',
+        'stopSounds', 'isTouchingFor', 'distanceTo', 'isKeyPressed', 'timerSeconds',
+        'resetTimer', 'getVariableFor', 'setVariableFor', 'changeVariableFor',
+        'showVariable', 'hideVariable',
         'registerKey', 'onStart', 'onTick', 'movePlayer', 'releaseKey', 'tcLoopGuard',
         'ifTouching', 'touching', 'respawnRandom', 'fireProjectile', 'changeVariable',
         'setVariable', 'getVariable', 'randomInt', 'showMessage', 'showDialogue',
@@ -1009,9 +1499,18 @@
         'aimToward', 'advanceActor', 'setPatrol', 'setBounce', 'registerTouch',
         'isTouching', 'removeObject', 'displayStat', 'showActorStatus',
         'registerEnemyRoutine', 'reloadAmmo', 'registerEnemyDefense', 'finishGame', 'loseGame',
-        `"use strict"; try {\n${code}\n} catch (error) { console.error('Error en los bloques:', error); }`
+        `"use strict"; let tcActor = null; let tcRunner = null; try {\n${code}\n} catch (error) { console.error('Error en los bloques:', error); }`
       );
       execute(
+        registerEvent, registerKeyFor, runnerActive, waitSeconds, waitFrame, runForever,
+        stopRunner, resetGame, broadcast, createClone, deleteClone,
+        moveSteps, turnActor, goToActor, glideActor, pointDirection, pointTowards,
+        changeCoordinate, setCoordinate, getCoordinate, getDirection, bounceAtEdge,
+        setRotationStyle, say, sayFor, setCostume, nextCostume, setBackdrop,
+        nextBackdrop, changeSize, setSize, setVisible, setLayer, playSound,
+        stopSounds, isTouchingFor, distanceTo, isKeyPressed, timerSeconds,
+        resetTimer, getVariableFor, setVariableFor, changeVariableFor,
+        showVariable, hideVariable,
         registerKey, registerStart, registerTick, movePlayer, releaseKey, guardLoop,
         ifTouching, touching, respawnRandom, fireProjectile, changeVariable,
         setVariable, getVariable, randomInt, showMessage, showDialogue,
@@ -1065,18 +1564,40 @@
     if (Array.isArray(initialWorld.walls)) initialWorld.walls.slice(1, 21).forEach((item) => addWorldActor('wall', item, false));
     if (Array.isArray(initialWorld.enemies)) initialWorld.enemies.slice(1, 10).forEach((item) => addWorldActor('enemy', item, false));
     state.projectiles.length = 0;
+    worldObjects.stage.splice(0, worldObjects.stage.length, stageActor);
+    stageActor.visible = true;
+    stageActor.size = 100;
+    stageActor.image = 'fondo';
+    stageActor.status = '';
+    stageActor.statusUntil = 0;
+    stageActor.localVariables = {};
     activeContacts.clear();
     currentActor = entities.player;
     currentTouched = null;
+    frameWallContact = null;
     variables.vidas = entities.player.vidas;
     variables.monedas = entities.player.monedas;
     variables.municion = entities.player.municion;
     variables.municion_max = entities.player.municion_max;
   }
 
-  function reset() {
+  function resetGame(restart = false) {
     const hadGameOver = metrics.gameOver;
+    runGeneration += 1;
+    runners.forEach((runner) => { runner.stopped = true; });
+    runners.clear();
+    timers.forEach((cancel, timeout) => {
+      window.clearTimeout(timeout);
+      cancel();
+    });
+    timers.clear();
+    if (animationFrameId !== null) {
+      window.cancelAnimationFrame(animationFrameId);
+      animationFrameId = null;
+    }
+    stopSounds();
     state.running = false;
+    setRunButtonRunning(false);
     state.ended = false;
     state.x = startPosition.x;
     state.y = startPosition.y;
@@ -1085,21 +1606,59 @@
     state.messageUntil = 0;
     state.dialogue = null;
     state.menu = null;
+    state.currentEventKey = null;
+    state.currentCollision = null;
+    state.lastFrame = 0;
     state.projectiles.length = 0;
     menuHandlers.clear();
     pendingMenuOptions.length = 0;
+    messageQueue.length = 0;
+    coinSpawners.length = 0;
+    enemyRoutines.length = 0;
+    enemyDefenses.length = 0;
+    tickHandlers.length = 0;
+    hudWidgets.clear();
     variables.puntos = 0;
+    Object.keys(variables).forEach((name) => {
+      if (!['puntos', 'vidas', 'monedas', 'municion', 'municion_max'].includes(name)) delete variables[name];
+    });
+    Object.entries(initialGlobalVariables).forEach(([name, value]) => {
+      if (Number.isFinite(Number(value))) variables[name] = Number(value);
+    });
     restoreEntityPositions();
+    stageBackdrop = 'fondo';
     pressedKeys.clear();
     heldDirections.clear();
-    metrics.gameOver = hadGameOver;
-    metrics.restarted = hadGameOver;
-    coinSpawners.forEach((spawner) => { spawner.nextAt = 0; });
-    enemyRoutines.forEach((routine) => { routine.nextAt = 0; });
+    metrics.keyTriggered = false;
+    metrics.directionsMoved.clear();
+    metrics.moved = false;
+    metrics.coinCollision = false;
+    metrics.wallChecked = false;
+    metrics.wallBlocked = false;
+    metrics.wallContact = false;
+    metrics.goalReached = false;
+    metrics.goalMessage = false;
+    metrics.repeatExecuted = false;
+    metrics.randomRespawn = false;
+    metrics.lostLife = false;
+    metrics.projectileFired = false;
+    metrics.anyCollision = false;
+    metrics.gameOver = restart && hadGameOver;
+    metrics.restarted = restart && hadGameOver;
+    metrics.scoreAfterCoin = false;
+    metrics.allDirections = false;
+    resetTimer();
     loopIterations = 0;
     updateHud();
     notifyObjectives();
     draw();
+    if (restart) {
+      if (configure(codeToRun)) startGame();
+    }
+  }
+
+  function reset() {
+    resetGame(false);
   }
 
   function drawImageOrShape(name, x, y, width, height, shape) {
@@ -1112,8 +1671,11 @@
   }
 
   function drawBackground() {
-    if (images.fondo && images.fondo.complete && images.fondo.naturalWidth) {
-      context.drawImage(images.fondo, 0, 0, canvas.width, canvas.height);
+    const background = !stageActor.visible || stageBackdrop === 'default'
+      ? null
+      : (images[stageBackdrop] || images.fondo);
+    if (background && background.complete && background.naturalWidth) {
+      context.drawImage(background, 0, 0, canvas.width, canvas.height);
       return;
     }
     const gradient = context.createLinearGradient(0, 0, canvas.width, canvas.height);
@@ -1131,28 +1693,35 @@
   }
 
   function drawPlayer() {
-    const image = images.jugador;
+    const actor = entities.player;
+    if (actor.visible === false) return;
+    const image = images[actor.image] || images.jugador;
+    const scale = (Number(actor.size) || 100) / 100;
     if (image && image.complete && image.naturalWidth) {
+      context.save();
+      context.translate(actor.x, actor.y);
+      if (actor.rotationStyle !== 'none') context.rotate(Math.atan2(actor.directionY, actor.directionX) + Math.PI / 2);
       if (challenge.id === 1 && image.naturalWidth > canvas.width * 2) {
-        context.drawImage(image, 820, 180, 1090, 1300, state.x - 36, state.y - 42, 72, 84);
+        context.drawImage(image, 820, 180, 1090, 1300, -36 * scale, -42 * scale, 72 * scale, 84 * scale);
       } else {
-        context.drawImage(image, state.x - 22, state.y - 24, 44, 48);
+        context.drawImage(image, -22 * scale, -24 * scale, 44 * scale, 48 * scale);
       }
+      context.restore();
       return;
     }
     context.fillStyle = '#6558e8';
-    context.beginPath(); context.roundRect(state.x - 17, state.y - 17, 34, 34, 10); context.fill();
+    context.beginPath(); context.roundRect(actor.x - 17 * scale, actor.y - 17 * scale, 34 * scale, 34 * scale, 10); context.fill();
     context.fillStyle = '#fff';
     context.beginPath();
-    context.arc(state.x - 5, state.y - 3, 2, 0, Math.PI * 2);
-    context.arc(state.x + 5, state.y - 3, 2, 0, Math.PI * 2);
+    context.arc(actor.x - 5 * scale, actor.y - 3 * scale, 2 * scale, 0, Math.PI * 2);
+    context.arc(actor.x + 5 * scale, actor.y - 3 * scale, 2 * scale, 0, Math.PI * 2);
     context.fill();
-    context.strokeStyle = '#fff'; context.lineWidth = 2;
-    context.beginPath(); context.arc(state.x, state.y + 3, 6, 0.15, Math.PI - 0.15); context.stroke();
+    context.strokeStyle = '#fff'; context.lineWidth = 2 * scale;
+    context.beginPath(); context.arc(actor.x, actor.y + 3 * scale, 6 * scale, 0.15, Math.PI - 0.15); context.stroke();
   }
 
   function drawActorOverlay(entity) {
-    if (!entity || entity.active === false) return;
+    if (!entity || entity.active === false || entity.visible === false) return;
     if (entity.status && (!entity.statusUntil || performance.now() < entity.statusUntil)) {
       context.font = '600 11px sans-serif';
       const width = Math.min(170, Math.max(70, context.measureText(entity.status).width + 18));
@@ -1180,28 +1749,29 @@
   }
 
   function drawObject(name, entity = entities[name]) {
-    if (!entity || entity.active === false) return;
+    if (!entity || entity.active === false || entity.visible === false) return;
     const imageName = entity.image || name;
+    const scale = (Number(entity.size) || 100) / 100;
     if (name === 'coin') {
-      drawImageOrShape(imageName, entity.x, entity.y, 30, 30, () => {
-        context.fillStyle = '#f5bd35'; context.beginPath(); context.arc(entity.x, entity.y, entity.radius, 0, Math.PI * 2); context.fill();
+      drawImageOrShape(imageName, entity.x, entity.y, 30 * scale, 30 * scale, () => {
+        context.fillStyle = '#f5bd35'; context.beginPath(); context.arc(entity.x, entity.y, entity.radius * scale, 0, Math.PI * 2); context.fill();
         context.fillStyle = '#fff4bd'; context.font = 'bold 15px sans-serif'; context.textAlign = 'center'; context.textBaseline = 'middle';
         context.fillText('$', entity.x, entity.y);
       });
     } else if (name === 'wall') {
-      drawImageOrShape(imageName, entity.x, entity.y, entity.width, entity.height, () => {
+      drawImageOrShape(imageName, entity.x, entity.y, entity.width * scale, entity.height * scale, () => {
         context.fillStyle = '#59627e'; context.beginPath();
-        context.roundRect(entity.x - entity.width / 2, entity.y - entity.height / 2, entity.width, entity.height, 7); context.fill();
+        context.roundRect(entity.x - entity.width * scale / 2, entity.y - entity.height * scale / 2, entity.width * scale, entity.height * scale, 7); context.fill();
       });
     } else if (name === 'goal') {
-      drawImageOrShape(imageName, entity.x, entity.y, 38, 38, () => {
-        context.fillStyle = '#56c99a'; context.beginPath(); context.arc(entity.x, entity.y, entity.radius, 0, Math.PI * 2); context.fill();
+      drawImageOrShape(imageName, entity.x, entity.y, 38 * scale, 38 * scale, () => {
+        context.fillStyle = '#56c99a'; context.beginPath(); context.arc(entity.x, entity.y, entity.radius * scale, 0, Math.PI * 2); context.fill();
         context.fillStyle = '#fff'; context.font = 'bold 12px sans-serif'; context.textAlign = 'center'; context.textBaseline = 'middle';
         context.fillText('★', entity.x, entity.y);
       });
     } else if (name === 'enemy') {
-      drawImageOrShape(imageName, entity.x, entity.y, 38, 38, () => {
-        context.fillStyle = '#ee6b72'; context.beginPath(); context.arc(entity.x, entity.y, entity.radius, 0, Math.PI * 2); context.fill();
+      drawImageOrShape(imageName, entity.x, entity.y, 38 * scale, 38 * scale, () => {
+        context.fillStyle = '#ee6b72'; context.beginPath(); context.arc(entity.x, entity.y, entity.radius * scale, 0, Math.PI * 2); context.fill();
         context.fillStyle = '#fff'; context.beginPath();
         context.arc(entity.x - 5, entity.y - 2, 2, 0, Math.PI * 2);
         context.arc(entity.x + 5, entity.y - 2, 2, 0, Math.PI * 2);
@@ -1223,10 +1793,13 @@
     context.fillText(hudText, 22, 29, width - 18);
     let hudY = 58;
     for (const widget of hudWidgets.values()) {
-      const actor = resolveActor(widget.actorName);
-      const value = readStat(widget.stat, actor || entities.player);
-      const label = `${widget.stat}: ${value}`;
-      if (widget.position === 'above' && actor) {
+      const actor = widget.actor || resolveActor(widget.actorName);
+      const stat = widget.variable || widget.stat;
+      const value = widget.variable
+        ? getVariableFor(widget.variable, actor, widget.local)
+        : readStat(widget.stat, actor || entities.player);
+      const label = `${stat}: ${value}`;
+      if (widget.position === 'above' && actor && actor.kind !== 'stage') {
         context.font = '600 12px sans-serif';
         context.fillStyle = '#272b3f';
         context.textAlign = 'center';
@@ -1319,9 +1892,10 @@
     if (challenge.id === 0 || challenge.id === 3) { drawObject('wall'); drawObject('goal'); }
     if (challenge.id === 0 || challenge.id === 4 || challenge.id === 5) drawObject('enemy');
     for (const kind of ['coin', 'wall', 'goal', 'enemy']) {
-      worldObjects[kind].slice(1).forEach((actor) => drawObject(kind, actor));
+      worldObjects[kind].slice(1).sort((a, b) => a.layer - b.layer).forEach((actor) => drawObject(kind, actor));
     }
     state.projectiles.filter((projectile) => projectile.active !== false).forEach((projectile) => {
+      if (projectile.visible === false) return;
       drawImageOrShape(projectile.image || 'proyectil', projectile.x, projectile.y, 18, 18, () => {
         context.fillStyle = projectile.origen === 'enemigo' ? '#fa777d' : '#72d9ff';
         context.beginPath(); context.arc(projectile.x, projectile.y, 6, 0, Math.PI * 2); context.fill();
@@ -1398,32 +1972,44 @@
     }
     updateHud();
     draw();
-    window.requestAnimationFrame(frame);
+    if (state.running) animationFrameId = window.requestAnimationFrame(frame);
+    else animationFrameId = null;
   }
 
   window.addEventListener('keydown', (event) => {
     if (/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
-    if (event.code === 'Space' && !event.repeat && !keys.has('Space')) {
+    if (event.code === 'Space' && !event.repeat && !keys.has('Space') && !state.running) {
       event.preventDefault();
       document.getElementById('run-button').click();
       return;
     }
     const handlers = keys.get(event.code) || [];
+    const alreadyPressed = pressedKeys.has(event.code);
+    if (!event.repeat) pressedKeys.add(event.code);
     if (!handlers.length) return;
     event.preventDefault();
-    if (event.repeat || pressedKeys.has(event.code) || !state.running) return;
-    pressedKeys.add(event.code);
+    if (event.repeat || alreadyPressed || !state.running) return;
     metrics.keyTriggered = true;
     const direction = keyDirection(event.code);
     if (direction) metrics.directionsMoved.add(direction);
-    handlers.forEach((callback) => executeSafely(() => withActor(entities.player, () => {
-      state.currentEventKey = event.code;
-      try {
-        callback();
-      } finally {
-        state.currentEventKey = null;
+    handlers.forEach((handler) => {
+      if (handler.asynchronous) {
+        if (handler.target === 'self') {
+          launchRunner(handler.callback, currentActor || entities.player);
+        } else {
+          actorsForEventTarget(handler.target).forEach((actor) => launchRunner(handler.callback, actor));
+        }
+        return;
       }
-    })));
+      executeSafely(() => withActor(handler.actor, () => {
+        state.currentEventKey = event.code;
+        try {
+          handler.callback();
+        } finally {
+          state.currentEventKey = null;
+        }
+      }));
+    });
     notifyObjectives();
   });
 
@@ -1453,32 +2039,47 @@
 
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || !state.running || state.menu) return;
-    const handlers = keys.get('MouseLeft') || [];
-    if (!handlers.length) return;
     event.preventDefault();
-    metrics.keyTriggered = true;
-    handlers.forEach((callback) => executeSafely(() => withActor(entities.player, () => {
-      state.currentEventKey = 'MouseLeft';
-      try {
-        callback();
-      } finally {
-        state.currentEventKey = null;
-      }
-    })));
+    const rect = canvas.getBoundingClientRect();
+    mousePosition = {
+      x: (event.clientX - rect.left) * canvas.width / rect.width,
+      y: (event.clientY - rect.top) * canvas.height / rect.height
+    };
+    const handlers = keys.get('MouseLeft') || [];
+    handlers.forEach((handler) => {
+      metrics.keyTriggered = true;
+      executeSafely(() => withActor(handler.actor, () => {
+        state.currentEventKey = 'MouseLeft';
+        try { handler.callback(); } finally { state.currentEventKey = null; }
+      }));
+    });
+    const actors = ['projectile', 'enemy', 'goal', 'wall', 'coin', 'player']
+      .flatMap((kind) => actorsForEventTarget(kind))
+      .filter((actor) => actor.visible !== false && overlaps(actor, { ...mousePosition, radius: 8, active: true }))
+      .sort((a, b) => b.layer - a.layer);
+    const clicked = actors[0] || stageActor;
+    (eventHandlers.get('click') || []).forEach((handler) => {
+      if (handler.target === clicked.kind) launchRunner(handler.callback, clicked);
+    });
     notifyObjectives();
+  });
+
+  canvas.addEventListener('pointermove', (event) => {
+    const rect = canvas.getBoundingClientRect();
+    mousePosition = {
+      x: (event.clientX - rect.left) * canvas.width / rect.width,
+      y: (event.clientY - rect.top) * canvas.height / rect.height
+    };
   });
 
   document.getElementById('run-button').addEventListener('click', () => {
     if (state.running) {
-      state.running = false;
-      document.getElementById('run-button').innerHTML = '<span aria-hidden="true">▶</span> Probar <kbd>Espacio</kbd>';
-      sound(330);
+      resetGame(false);
       return;
     }
-    if (!state.lastRun) reset();
+    resetGame(false);
     if (!configure(codeToRun)) return;
     startGame();
-    document.getElementById('run-button').innerHTML = '<span aria-hidden="true">Ⅱ</span> Pausar <kbd>Espacio</kbd>';
   });
 
   window.TramaGame = {
@@ -1496,8 +2097,7 @@
     runCode(code) {
       codeToRun = code;
       if (state.running) {
-        state.running = false;
-        document.getElementById('run-button').innerHTML = '<span aria-hidden="true">▶</span> Probar <kbd>Espacio</kbd>';
+        resetGame(false);
       }
     },
     movePlayer,
@@ -1542,18 +2142,20 @@
       state.lastRun = performance.now() || 1;
       notifyObjectives();
     },
-    reset
+    reset,
+    resetGame,
+    timerSeconds,
+    getVariableFor
   };
 
   document.getElementById('reset-button').addEventListener('click', () => {
     reset();
     codeToRun = '';
-    document.getElementById('run-button').innerHTML = '<span aria-hidden="true">▶</span> Probar <kbd>Espacio</kbd>';
+    setRunButtonRunning(false);
     sound(350);
   });
 
   updateHud();
   notifyObjectives();
   draw();
-  window.requestAnimationFrame(frame);
 })();

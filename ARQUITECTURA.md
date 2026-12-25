@@ -149,72 +149,39 @@ bases de datos y tablas, y PHP necesita permiso de escritura en `config`.
 
 ## Bloques de Blockly y motor
 
-- **Inicio / Fin:** `al iniciar el juego` registra acciones de inicio;
-  `iniciar juego` puede usarse desde un menú; `terminar juego: Victoria / Game
-  Over` detiene el ciclo del juego.
-- **Eventos:** `al presionar` registra flechas, WASD y Espacio. Las acciones se
-  disparan una vez al presionar; el motor libera los movimientos al soltar.
-- **Movimiento y acciones:** movimiento cardinal; condición `si toca` y valor
-  booleano de colisión para moneda, pared, enemigo o meta; reaparecer objetos
-  en posiciones aleatorias; disparar proyectiles.
-- **Condicionales, variables y matemáticas:** los bloques estándar de Blockly
-  incluyen `si / si no`, comparaciones, operadores lógicos, números, variables
-  `puntos`/`vidas`, suma, resta, multiplicación, división protegida (divisor
-  cero produce 0) y entero aleatorio. Los ciclos síncronos se limitan a 100
-  repeticiones y a 500 acciones por ejecución.
-- **Bucles:** `por siempre` registra una función de actualización que corre una
-  vez por fotograma; no genera un `while` bloqueante. `repetir X veces` parte de
-  10 iteraciones y limita el valor a 100 por ejecución.
-- **Mensajes y diálogos:** `mostrar en pantalla` imprime texto o valores en el
-  HUD. `diálogo de [personaje/objeto]` dibuja un globo cómico temporizado cuya
-  posición se calcula desde las coordenadas actuales del actor en cada cuadro.
-  El globo se limita a los bordes del Canvas y se recoloca cuando el actor está
-  cerca de arriba.
-- **Menús:** `crear menú` y `agregar opción` dibujan un overlay y botones en el
-  Canvas. `al elegir opción ... hacer` conecta cada etiqueta con sus acciones;
-  clic sobre una opción ejecuta su manejador.
-- **Duplicar bloques:** el menú contextual de Blockly ofrece `Duplicar bloque`
-  en español. El botón **Duplicar seleccionado** serializa el bloque elegido
-  junto con sus bloques internos, reasigna sus identificadores y lo coloca 30
-  píxeles abajo y a la derecha; si no hay selección, muestra un aviso breve.
+La paleta ofrece nueve categorías Scratch adaptadas al juego: **Movimiento**,
+**Apariencia**, **Sonido**, **Eventos**, **Control**, **Sensores**,
+**Operadores**, **Variables** y **Mis Bloques**. Las operaciones se componen
+con teclas basadas en `KeyboardEvent.code`, condiciones, bucles, clones,
+mensajes y variables; no hay bloques de paleta que implementen disparos,
+compras, spawners o rutinas enemigas de una sola vez.
 
-### Interacciones de entidades
+Los eventos pueden asociarse al Escenario o a una entidad. Los clones tienen
+variables locales independientes y conservan `origen`/propietario, lo que
+permite separar proyectiles propios de sus objetivos. Las variables globales
+se comparten entre entidades y pueden mostrarse en el HUD; las locales se
+guardan en cada actor o clon. `enviar` y `al recibir` conectan entidades y el
+cronómetro se puede consultar y reiniciar desde bloques.
 
-Las categorías **Economía y recursos**, **Acciones con teclas**, **Bucles y
-comportamiento enemigo** y **Vidas, munición y HUD** complementan los bloques
-comunes. Están disponibles en todos los retos y en el Modo Libre:
+Los bucles repetidos ceden el control entre fotogramas y los runners mantienen
+temporizadores cancelables. `resetGame()` detiene runners, temporizadores y
+animación, quita clones, restaura las entidades y variables y limpia mensajes.
+**Probar** reinicia antes de configurar el programa y lanzar la bandera; el
+bloque **reiniciar juego** hace lo mismo y vuelve a disparar la bandera.
+Los bloques de variables y procedimientos estándar de Blockly permiten crear
+variables globales/locales y funciones propias con parámetros.
 
-- **Economía:** crear spawners periódicos de monedas en posiciones aleatorias o
-  fijas, fijar/cambiar `monedas` y ejecutar ramas según si alcanza el costo.
-  Los bloques de disparo y pared comprueban y descuentan su costo antes de
-  crear la entidad.
-- **Teclas y mundo:** acciones ligadas a `KeyboardEvent.code` (incluido clic
-  izquierdo) con enfriamiento para evitar activaciones repetidas; crear
-  proyectiles dirigidos o paredes con vida y paredes temporales. Los
-  proyectiles conservan su `origen` (`jugador` o `enemigo`) y las paredes
-  guardan `creado_por`, vida y expiración cuando aplica.
-- **Movimiento y contactos:** apuntar hacia una entidad, avanzar, patrullar
-  entre límites X, rebotar con paredes o bordes, reaccionar al tocar una entidad
-  concreta, consultar el sensor de contacto y eliminar el objeto propio o el
-  tocado. Los contactos distinguen proyectiles del jugador y del enemigo.
-- **Estado e interfaz:** `vidas`, `municion`, `municion_max`, `monedas` y
-  `recargando` viven en cada instancia de actor; los bloques permiten ajustar
-  las estadísticas, mostrarlas en el HUD o sobre el actor, y mostrar estados
-  temporales como «Recargando...» o «Sin monedas».
-- **Comportamiento enemigo:** rutinas periódicas para atacar, cubrirse, avanzar,
-  retroceder o patrullar; recargar munición tras esperar; y levantar una pared
-  al detectar un proyectil del jugador cercano. También puede ejecutar bloques
-  conectados al comportamiento para componer acciones.
-- **Resultado de partida:** ganar, ir al siguiente reto, perder o reiniciar el
-  nivel desde los bloques.
+Los bloques antiguos siguen reconocidos por el generador/importador para abrir
+workspaces ya guardados, pero no aparecen en la toolbox nueva. La definición
+de bloques/generadores está en `assets/js/blockly-init.js`; el ciclo de vida,
+los clones y las primitivas están en `assets/js/game-engine.js`. El importador
+valida los tipos nuevos y los heredados en `api/importar.php`.
 
-El motor aplica límites de ejecución y de entidades: hasta 100 iteraciones en
-bucles síncronos, 500 acciones por ejecución, 20 spawners, 30 monedas activas,
-50 paredes y 100 proyectiles. Al alcanzar un límite no crea más instancias.
-Los bloques nuevos y sus generadores están implementados en
-`assets/js/blockly-init.js`; sus helpers controlados y el ciclo de vida están
-en `assets/js/game-engine.js`. `api/importar.php` valida la lista de tipos de
-bloque aceptados al restaurar un workspace.
+En `editor.php?reto=libre`, **Cargar ejemplo** carga
+`examples/reto-interacciones.json`, que compone eventos, variables, sensores,
+condicionales, clones y mensajes para Escenario, Jugador, Enemigo, Moneda,
+Pared, Meta y Proyectil. No se carga automáticamente, por lo que un proyecto
+nuevo conserva su espacio de trabajo vacío.
 
 En `editor.php?reto=libre`, el botón **Cargar ejemplo** solicita confirmación
 mediante SweetAlert2 y carga `examples/reto-interacciones.json`: configura
@@ -315,8 +282,9 @@ Base64 en `progreso_proyectos.assets_json`.
    pero ya no filtra la toolbox.
 2. Añada checks observables para sus objetivos en `goalValues()` de
    `game-engine.js`, conservando el orden de `retos.objetivos`.
-3. Añada bloques/generadores en `blockly-init.js` y sus helpers controlados en
-   `game-engine.js`. No exponga código JavaScript arbitrario.
+3. Añada bloques/generadores en `blockly-init.js`, sus helpers controlados en
+   `game-engine.js` y sus tipos al allowlist del importador. No exponga código
+   JavaScript arbitrario.
 4. Preserve contratos JSON, el CSRF, la marca de guardado explícito y la
    compuerta del reto previo para los IDs 1–5. Mantenga el fallback de Canvas;
    el ID 0 no participa en los checks ni en el progreso general guiado.

@@ -1,13 +1,6 @@
 {
   "mundo": {
-    "player": {
-      "x": 74,
-      "y": 200,
-      "vidas": 3,
-      "monedas": 5,
-      "municion": 6,
-      "municion_max": 6
-    },
+    "player": { "x": 74, "y": 200, "vidas": 3, "monedas": 5, "municion": 6 },
     "coins": [
       { "x": 205, "y": 105, "radius": 13 },
       { "x": 280, "y": 300, "radius": 13 }
@@ -16,7 +9,7 @@
       { "x": 360, "y": 200, "width": 24, "height": 130, "vida": 3 }
     ],
     "enemies": [
-      { "x": 515, "y": 190, "vidas": 3, "municion": 4, "municion_max": 4 }
+      { "x": 515, "y": 190, "vidas": 3, "municion": 4 }
     ],
     "goal": { "x": 590, "y": 330, "radius": 18 }
   },
@@ -25,125 +18,93 @@
       "languageVersion": 0,
       "blocks": [
         {
-          "type": "tc_on_start",
-          "id": "sample-start",
-          "x": 40,
-          "y": 40,
+          "type": "tc_when_flag",
+          "id": "demo-stage-start",
+          "x": 30,
+          "y": 30,
+          "fields": { "ACTOR": "stage" },
           "inputs": {
             "DO": {
               "block": {
-                "type": "tc_set_resource",
-                "id": "sample-money",
-                "fields": { "RESOURCE": "monedas", "VALUE": 5 },
+                "type": "tc_variable_set",
+                "id": "demo-coins-init",
+                "fields": { "VAR": { "id": "var-coins", "name": "monedas", "type": "global" } },
+                "inputs": { "VALUE": { "shadow": { "type": "math_number", "fields": { "NUM": 5 } } } },
                 "next": {
                   "block": {
-                    "type": "tc_set_stat",
-                    "id": "sample-ammo",
-                    "fields": { "STAT": "municion_max", "VALUE": 6 },
+                    "type": "tc_variable_show",
+                    "id": "demo-coins-hud",
+                    "fields": { "VAR": { "id": "var-coins", "name": "monedas", "type": "global" } },
                     "next": {
                       "block": {
-                        "type": "tc_coin_spawner",
-                        "id": "sample-spawner",
-                        "fields": {
-                          "SECONDS": 3,
-                          "KIND": "coin",
-                          "POSITION": "random",
-                          "X": 320,
-                          "Y": 200
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        {
-          "type": "tc_key_shoot",
-          "id": "sample-shoot",
-          "x": 360,
-          "y": 40,
-          "fields": {
-            "KEY": "Space",
-            "PROJECTILE": "proyectil",
-            "COST": 1,
-            "DIRECTION": "target",
-            "SPEED": 360
-          }
-        },
-        {
-          "type": "tc_key_build_wall",
-          "id": "sample-build-wall",
-          "x": 360,
-          "y": 150,
-          "fields": {
-            "KEY": "KeyE",
-            "WALL": "wall",
-            "COST": 2,
-            "DISTANCE": 40,
-            "ACTOR": "player",
-            "HEALTH": 3
-          }
-        },
-        {
-          "type": "tc_key_temp_wall",
-          "id": "sample-temp-wall",
-          "x": 360,
-          "y": 260,
-          "fields": {
-            "KEY": "KeyQ",
-            "WALL": "wall",
-            "DISTANCE": 40,
-            "ACTOR": "player",
-            "SECONDS": 5
-          }
-        },
-        {
-          "type": "tc_when_key",
-          "id": "sample-currency-event",
-          "x": 40,
-          "y": 260,
-          "fields": { "KEY": "KeyF" },
-          "inputs": {
-            "DO": {
-              "block": {
-                "type": "tc_if_currency",
-                "id": "sample-currency-check",
-                "fields": { "COST": 2 },
-                "inputs": {
-                  "DO": {
-                    "block": {
-                      "type": "tc_change_resource",
-                      "id": "sample-currency-spend",
-                      "fields": { "RESOURCE": "monedas", "AMOUNT": -2 },
-                      "next": {
-                        "block": {
-                          "type": "tc_show",
-                          "id": "sample-currency-success",
-                          "inputs": {
-                            "VALUE": {
-                              "block": {
-                                "type": "text",
-                                "id": "sample-currency-success-text",
-                                "fields": { "TEXT": "Compra realizada" }
+                        "type": "tc_forever",
+                        "id": "demo-coin-spawner",
+                        "inputs": {
+                          "DO": {
+                            "block": {
+                              "type": "tc_wait",
+                              "id": "demo-coin-delay",
+                              "inputs": { "SECONDS": { "shadow": { "type": "math_number", "fields": { "NUM": 5 } } } },
+                              "next": {
+                                "block": {
+                                  "type": "tc_create_clone",
+                                  "id": "demo-spawn-coin",
+                                  "fields": { "TARGET": "coin" }
+                                }
                               }
                             }
                           }
                         }
                       }
                     }
-                  },
-                  "ELSE": {
-                    "block": {
-                      "type": "tc_show",
-                      "id": "sample-currency-failure",
-                      "inputs": {
-                        "VALUE": {
-                          "block": {
-                            "type": "text",
-                            "id": "sample-currency-failure-text",
-                            "fields": { "TEXT": "Monedas insuficientes" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_when_clone",
+          "id": "demo-coin-clone",
+          "x": 30,
+          "y": 380,
+          "fields": { "ACTOR": "coin" },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_go_to",
+                "id": "demo-coin-random",
+                "fields": { "POSITION": "random" },
+                "inputs": {
+                  "X": { "shadow": { "type": "math_number", "fields": { "NUM": 0 } } },
+                  "Y": { "shadow": { "type": "math_number", "fields": { "NUM": 0 } } }
+                },
+                "next": {
+                  "block": {
+                    "type": "tc_forever",
+                    "id": "demo-coin-loop",
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "controls_if",
+                          "id": "demo-coin-touch",
+                          "inputs": {
+                            "IF0": {
+                              "block": {
+                                "type": "tc_touching",
+                                "id": "demo-touching-player",
+                                "fields": { "TARGET": "player" }
+                              }
+                            },
+                            "DO0": {
+                              "block": {
+                                "type": "tc_variable_change",
+                                "id": "demo-collect",
+                                "fields": { "VAR": { "id": "var-coins", "name": "monedas", "type": "global" } },
+                                "inputs": { "VALUE": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } } },
+                                "next": { "block": { "type": "tc_delete_clone", "id": "demo-remove-coin" } }
+                              }
+                            }
                           }
                         }
                       }
@@ -155,22 +116,47 @@
           }
         },
         {
-          "type": "tc_on_touch",
-          "id": "sample-collect",
-          "x": 40,
-          "y": 360,
-          "fields": { "TARGET": "coin" },
+          "type": "tc_when_key",
+          "id": "demo-player-shoot",
+          "x": 440,
+          "y": 30,
+          "fields": { "KEY": "Space", "ACTOR": "player" },
           "inputs": {
             "DO": {
               "block": {
-                "type": "tc_change_resource",
-                "id": "sample-collect-add",
-                "fields": { "RESOURCE": "monedas", "AMOUNT": 1 },
-                "next": {
-                  "block": {
-                    "type": "tc_remove_entity",
-                    "id": "sample-collect-remove",
-                    "fields": { "WHICH": "touched" }
+                "type": "controls_if",
+                "id": "demo-shoot-cost",
+                "extraState": { "hasElse": true },
+                "inputs": {
+                  "IF0": {
+                    "block": {
+                      "type": "logic_compare",
+                      "id": "demo-enough-coins",
+                      "fields": { "OP": "GT" },
+                      "inputs": {
+                        "A": { "block": { "type": "variables_get", "id": "demo-read-coins", "fields": { "VAR": { "id": "var-coins", "name": "monedas", "type": "global" } } } },
+                        "B": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } }
+                      }
+                    }
+                  },
+                  "DO0": {
+                    "block": {
+                      "type": "tc_variable_change",
+                      "id": "demo-spend-shoot",
+                      "fields": { "VAR": { "id": "var-coins", "name": "monedas", "type": "global" } },
+                      "inputs": { "VALUE": { "shadow": { "type": "math_number", "fields": { "NUM": -2 } } } },
+                      "next": { "block": { "type": "tc_create_clone", "id": "demo-create-projectile", "fields": { "TARGET": "projectile" } } }
+                    }
+                  },
+                  "ELSE": {
+                    "block": {
+                      "type": "tc_say_for",
+                      "id": "demo-no-coins",
+                      "inputs": {
+                        "TEXT": { "shadow": { "type": "text", "fields": { "TEXT": "Sin monedas" } } },
+                        "SECONDS": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } }
+                      }
+                    }
                   }
                 }
               }
@@ -178,54 +164,36 @@
           }
         },
         {
-          "type": "tc_on_touch",
-          "id": "sample-projectile-hit",
-          "x": 40,
-          "y": 570,
-          "fields": { "TARGET": "projectile-player" },
+          "type": "tc_when_key",
+          "id": "demo-player-wall",
+          "x": 440,
+          "y": 310,
+          "fields": { "KEY": "KeyE", "ACTOR": "player" },
           "inputs": {
             "DO": {
               "block": {
-                "type": "tc_actor_status",
-                "id": "sample-hit-status",
-                "fields": { "TEXT": "¡Impacto!", "ACTOR": "enemy", "SECONDS": 1.5 }
-              }
-            }
-          }
-        },
-        {
-          "type": "tc_on_touch",
-          "id": "sample-reach-goal",
-          "x": 40,
-          "y": 690,
-          "fields": { "TARGET": "goal" },
-          "inputs": {
-            "DO": {
-              "block": {
-                "type": "tc_win_action",
-                "id": "sample-win",
-                "fields": { "ACTION": "win" }
-              }
-            }
-          }
-        },
-        {
-          "type": "tc_enemy_routine",
-          "id": "sample-enemy-ai",
-          "x": 650,
-          "y": 40,
-          "fields": { "SECONDS": 2, "ACTION": "attack" },
-          "inputs": {
-            "DO": {
-              "block": {
-                "type": "tc_aim_at",
-                "id": "sample-enemy-aim",
-                "fields": { "TARGET": "player" },
-                "next": {
-                  "block": {
-                    "type": "tc_advance",
-                    "id": "sample-enemy-advance",
-                    "fields": { "STEPS": 2 }
+                "type": "controls_if",
+                "id": "demo-wall-cost",
+                "inputs": {
+                  "IF0": {
+                    "block": {
+                      "type": "logic_compare",
+                      "id": "demo-enough-wall-coins",
+                      "fields": { "OP": "GT" },
+                      "inputs": {
+                        "A": { "block": { "type": "variables_get", "id": "demo-read-wall-coins", "fields": { "VAR": { "id": "var-coins", "name": "monedas", "type": "global" } } } },
+                        "B": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } }
+                      }
+                    }
+                  },
+                  "DO0": {
+                    "block": {
+                      "type": "tc_variable_change",
+                      "id": "demo-spend-wall",
+                      "fields": { "VAR": { "id": "var-coins", "name": "monedas", "type": "global" } },
+                      "inputs": { "VALUE": { "shadow": { "type": "math_number", "fields": { "NUM": -2 } } } },
+                      "next": { "block": { "type": "tc_create_clone", "id": "demo-create-wall", "fields": { "TARGET": "wall" } } }
+                    }
                   }
                 }
               }
@@ -233,22 +201,379 @@
           }
         },
         {
-          "type": "tc_enemy_routine",
-          "id": "sample-enemy-patrol",
-          "x": 650,
+          "type": "tc_when_clone",
+          "id": "demo-projectile-clone",
+          "x": 830,
+          "y": 30,
+          "fields": { "ACTOR": "projectile" },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_point_towards",
+                "id": "demo-projectile-aim",
+                "fields": { "TARGET": "enemy" },
+                "next": {
+                  "block": {
+                    "type": "tc_forever",
+                    "id": "demo-projectile-loop",
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "tc_move_steps",
+                          "id": "demo-projectile-move",
+                          "inputs": { "STEPS": { "shadow": { "type": "math_number", "fields": { "NUM": 10 } } } },
+                          "next": {
+                            "block": {
+                              "type": "controls_if",
+                              "id": "demo-projectile-hit-enemy",
+                              "inputs": {
+                                "IF0": {
+                                  "block": {
+                                    "type": "tc_touching",
+                                    "id": "demo-projectile-sensor",
+                                    "fields": { "TARGET": "enemy" }
+                                  }
+                                },
+                                "DO0": {
+                                  "block": {
+                                    "type": "tc_broadcast",
+                                    "id": "demo-enemy-damaged",
+                                    "fields": { "MESSAGE": "enemigo_golpeado" },
+                                    "next": { "block": { "type": "tc_delete_clone", "id": "demo-projectile-delete" } }
+                                  }
+                                }
+                              },
+                              "next": {
+                                "block": {
+                                  "type": "controls_if",
+                                  "id": "demo-projectile-hit-wall",
+                                  "inputs": {
+                                    "IF0": {
+                                      "block": {
+                                        "type": "tc_touching",
+                                        "id": "demo-projectile-wall-sensor",
+                                        "fields": { "TARGET": "wall" }
+                                      }
+                                    },
+                                    "DO0": {
+                                      "block": {
+                                        "type": "tc_broadcast",
+                                        "id": "demo-wall-damaged",
+                                        "fields": { "MESSAGE": "pared_golpeada" },
+                                        "next": { "block": { "type": "tc_delete_clone", "id": "demo-projectile-delete-wall" } }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_when_flag",
+          "id": "demo-enemy-ai",
+          "x": 830,
+          "y": 420,
+          "fields": { "ACTOR": "enemy" },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_variable_set",
+                "id": "demo-enemy-health-init",
+                "fields": { "VAR": { "id": "var-enemy-health", "name": "vidas_enemigo", "type": "local" } },
+                "inputs": { "VALUE": { "shadow": { "type": "math_number", "fields": { "NUM": 3 } } } },
+                "next": {
+                  "block": {
+                    "type": "tc_forever",
+                    "id": "demo-enemy-loop",
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "tc_point_towards",
+                          "id": "demo-enemy-aim",
+                          "fields": { "TARGET": "player" },
+                          "next": {
+                            "block": {
+                              "type": "tc_move_steps",
+                              "id": "demo-enemy-move",
+                              "inputs": { "STEPS": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } } },
+                              "next": {
+                                "block": {
+                                  "type": "controls_if",
+                                  "id": "demo-enemy-cover",
+                                  "inputs": {
+                                    "IF0": {
+                                      "block": {
+                                        "type": "logic_operation",
+                                        "id": "demo-cover-gate",
+                                        "fields": { "OP": "AND" },
+                                        "inputs": {
+                                          "A": {
+                                            "block": {
+                                              "type": "logic_compare",
+                                              "id": "demo-projectile-distance",
+                                              "fields": { "OP": "LT" },
+                                              "inputs": {
+                                                "A": { "block": { "type": "tc_distance_to", "id": "demo-distance-sensor", "fields": { "TARGET": "projectile" } } },
+                                                "B": { "shadow": { "type": "math_number", "fields": { "NUM": 120 } } }
+                                              }
+                                            }
+                                          },
+                                          "B": {
+                                            "block": {
+                                              "type": "logic_compare",
+                                              "id": "demo-cooldown-check",
+                                              "fields": { "OP": "GT" },
+                                              "inputs": {
+                                                "A": { "block": { "type": "tc_timer", "id": "demo-cover-timer" } },
+                                                "B": { "shadow": { "type": "math_number", "fields": { "NUM": 2 } } }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "DO0": {
+                                      "block": {
+                                        "type": "tc_create_clone",
+                                        "id": "demo-create-cover",
+                                        "fields": { "TARGET": "wall" },
+                                        "next": { "block": { "type": "tc_reset_timer", "id": "demo-cover-timer-reset" } }
+                                      }
+                                    }
+                                  },
+                                  "next": {
+                                      "block": {
+                                        "type": "tc_wait",
+                                        "id": "demo-enemy-pace",
+                                        "inputs": { "SECONDS": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } } }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_when_receive",
+          "id": "demo-enemy-damage-event",
+          "x": 1230,
+          "y": 420,
+          "fields": { "MESSAGE": "enemigo_golpeado", "ACTOR": "enemy" },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_variable_change",
+                "id": "demo-enemy-health-down",
+                "fields": { "VAR": { "id": "var-enemy-health", "name": "vidas_enemigo", "type": "local" } },
+                "inputs": { "VALUE": { "shadow": { "type": "math_number", "fields": { "NUM": -1 } } } },
+                "next": {
+                  "block": {
+                    "type": "controls_if",
+                    "id": "demo-enemy-defeated",
+                    "inputs": {
+                      "IF0": {
+                        "block": {
+                          "type": "logic_compare",
+                          "id": "demo-no-health",
+                          "fields": { "OP": "LT" },
+                          "inputs": {
+                            "A": { "block": { "type": "variables_get", "id": "demo-enemy-health-read", "fields": { "VAR": { "id": "var-enemy-health", "name": "vidas_enemigo", "type": "local" } } } },
+                            "B": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } }
+                          }
+                        }
+                      },
+                      "DO0": { "block": { "type": "tc_broadcast", "id": "demo-lose-message", "fields": { "MESSAGE": "sin_vidas" } } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_when_clone",
+          "id": "demo-wall-clone",
+          "x": 1230,
+          "y": 30,
+          "fields": { "ACTOR": "wall" },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_variable_set",
+                "id": "demo-wall-health-init",
+                "fields": { "VAR": { "id": "var-wall-health", "name": "vida_pared", "type": "local" } },
+                "inputs": { "VALUE": { "shadow": { "type": "math_number", "fields": { "NUM": 3 } } } },
+                "next": { "block": { "type": "tc_go_to", "id": "demo-wall-position", "fields": { "POSITION": "player" } } }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_when_receive",
+          "id": "demo-wall-damage",
+          "x": 1230,
+          "y": 210,
+          "fields": { "MESSAGE": "pared_golpeada", "ACTOR": "wall" },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_variable_change",
+                "id": "demo-wall-health-down",
+                "fields": { "VAR": { "id": "var-wall-health", "name": "vida_pared", "type": "local" } },
+                "inputs": { "VALUE": { "shadow": { "type": "math_number", "fields": { "NUM": -1 } } } },
+                "next": {
+                  "block": {
+                    "type": "controls_if",
+                    "id": "demo-wall-destroy-check",
+                    "inputs": {
+                      "IF0": {
+                        "block": {
+                          "type": "logic_compare",
+                          "id": "demo-wall-empty",
+                          "fields": { "OP": "LT" },
+                          "inputs": {
+                            "A": { "block": { "type": "variables_get", "id": "demo-wall-health-read", "fields": { "VAR": { "id": "var-wall-health", "name": "vida_pared", "type": "local" } } } },
+                            "B": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } }
+                          }
+                        }
+                      },
+                      "DO0": { "block": { "type": "tc_delete_clone", "id": "demo-wall-delete" } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_when_flag",
+          "id": "demo-player-goal-check",
+          "x": 440,
+          "y": 590,
+          "fields": { "ACTOR": "player" },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_forever",
+                "id": "demo-goal-loop",
+                "inputs": {
+                  "DO": {
+                    "block": {
+                      "type": "controls_if",
+                      "id": "demo-goal-condition",
+                      "inputs": {
+                        "IF0": { "block": { "type": "tc_touching", "id": "demo-goal-sensor", "fields": { "TARGET": "goal" } } },
+                        "DO0": { "block": { "type": "tc_broadcast", "id": "demo-win-message", "fields": { "MESSAGE": "ganar_juego" } } }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_when_receive",
+          "id": "demo-goal-win",
+          "x": 1640,
+          "y": 30,
+          "fields": { "MESSAGE": "ganar_juego", "ACTOR": "goal" },
+          "inputs": {
+            "DO": { "block": { "type": "tc_say", "id": "demo-win-say", "inputs": { "TEXT": { "shadow": { "type": "text", "fields": { "TEXT": "¡Victoria!" } } } } } }
+          }
+        },
+        {
+          "type": "tc_when_receive",
+          "id": "demo-goal-lose",
+          "x": 1640,
           "y": 180,
-          "fields": { "SECONDS": 3, "ACTION": "patrol" },
+          "fields": { "MESSAGE": "sin_vidas", "ACTOR": "goal" },
           "inputs": {
             "DO": {
               "block": {
-                "type": "tc_patrol_x",
-                "id": "sample-patrol-range",
-                "fields": { "MIN_X": 400, "MAX_X": 560 },
+                "type": "tc_say_for",
+                "id": "demo-lose-say",
+                "inputs": {
+                  "TEXT": { "shadow": { "type": "text", "fields": { "TEXT": "¡Perdiste!" } } },
+                  "SECONDS": { "shadow": { "type": "math_number", "fields": { "NUM": 2 } } }
+                },
+                "next": { "block": { "type": "tc_stop", "id": "demo-stop-game", "fields": { "MODE": "all" } } }
+              }
+            }
+          }
+        },
+        {
+          "type": "tc_when_flag",
+          "id": "demo-enemy-ammo-loop",
+          "x": 1640,
+          "y": 390,
+          "fields": { "ACTOR": "enemy" },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "tc_variable_set",
+                "id": "demo-enemy-ammo-init",
+                "fields": { "VAR": { "id": "var-enemy-ammo", "name": "municion_enemigo", "type": "local" } },
+                "inputs": { "VALUE": { "shadow": { "type": "math_number", "fields": { "NUM": 4 } } } },
                 "next": {
                   "block": {
-                    "type": "tc_bounce",
-                    "id": "sample-patrol-bounce",
-                    "fields": { "SURFACE": "both" }
+                    "type": "tc_forever",
+                    "id": "demo-enemy-ammo-forever",
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "controls_if",
+                          "id": "demo-enemy-ammo-empty",
+                          "extraState": { "hasElse": true },
+                          "inputs": {
+                            "IF0": {
+                              "block": {
+                                "type": "logic_compare",
+                                "id": "demo-enemy-ammo-check",
+                                "fields": { "OP": "LT" },
+                                "inputs": {
+                                  "A": { "block": { "type": "variables_get", "id": "demo-enemy-ammo-read", "fields": { "VAR": { "id": "var-enemy-ammo", "name": "municion_enemigo", "type": "local" } } } },
+                                  "B": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } }
+                                }
+                              }
+                            },
+                            "DO0": { "block": { "type": "procedures_callnoreturn", "id": "demo-call-reload", "extraState": { "name": "recargar" } } },
+                            "ELSE": {
+                              "block": {
+                                "type": "tc_variable_change",
+                                "id": "demo-enemy-ammo-use",
+                                "fields": { "VAR": { "id": "var-enemy-ammo", "name": "municion_enemigo", "type": "local" } },
+                                "inputs": { "VALUE": { "shadow": { "type": "math_number", "fields": { "NUM": -1 } } } }
+                              }
+                            }
+                          },
+                          "next": {
+                            "block": {
+                              "type": "tc_wait",
+                              "id": "demo-enemy-ammo-pause",
+                              "inputs": { "SECONDS": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } } }
+                            }
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -256,21 +581,39 @@
           }
         },
         {
-          "type": "tc_defend_from_projectile",
-          "id": "sample-enemy-defense",
-          "x": 650,
-          "y": 330,
-          "fields": { "RANGE": 120, "DISTANCE": 45, "HEALTH": 2 }
-        },
-        {
-          "type": "tc_show_stat",
-          "id": "sample-hud",
-          "x": 650,
-          "y": 440,
-          "fields": { "STAT": "vidas", "ACTOR": "player", "POSITION": "top" }
+          "type": "procedures_defnoreturn",
+          "id": "demo-reload-definition",
+          "x": 2050,
+          "y": 390,
+          "fields": { "NAME": "recargar" },
+          "inputs": {
+            "STACK": {
+              "block": {
+                "type": "tc_say_for",
+                "id": "demo-reload-say",
+                "inputs": {
+                  "TEXT": { "shadow": { "type": "text", "fields": { "TEXT": "Recargando..." } } },
+                  "SECONDS": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } }
+                },
+                "next": {
+                  "block": {
+                    "type": "tc_variable_set",
+                    "id": "demo-reload-refill",
+                    "fields": { "VAR": { "id": "var-enemy-ammo", "name": "municion_enemigo", "type": "local" } },
+                    "inputs": { "VALUE": { "shadow": { "type": "math_number", "fields": { "NUM": 4 } } } }
+                  }
+                }
+              }
+            }
+          }
         }
       ]
     },
-    "variables": []
+    "variables": [
+      { "name": "monedas", "id": "var-coins", "type": "global" },
+      { "name": "vidas_enemigo", "id": "var-enemy-health", "type": "local" },
+      { "name": "vida_pared", "id": "var-wall-health", "type": "local" },
+      { "name": "municion_enemigo", "id": "var-enemy-ammo", "type": "local" }
+    ]
   }
 }

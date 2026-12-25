@@ -69,6 +69,20 @@ try {
 $itemsById = [];
 $percentageTotal = 0;
 $allowedBlockTypes = [
+    'tc_move_steps', 'tc_turn', 'tc_go_to', 'tc_glide_to', 'tc_point_direction',
+    'tc_point_towards', 'tc_change_xy', 'tc_set_xy', 'tc_bounce_edge',
+    'tc_rotation_style', 'tc_x_position', 'tc_y_position', 'tc_direction',
+    'tc_say_for', 'tc_say', 'tc_costume', 'tc_next_costume', 'tc_backdrop',
+    'tc_next_backdrop', 'tc_change_size', 'tc_set_size', 'tc_show_actor',
+    'tc_hide_actor', 'tc_layer', 'tc_play_sound', 'tc_stop_sounds',
+    'tc_when_flag', 'tc_when_click', 'tc_when_receive', 'tc_broadcast',
+    'tc_broadcast_wait', 'tc_wait', 'tc_repeat_until', 'tc_wait_until',
+    'tc_stop', 'tc_reset_game', 'tc_when_clone', 'tc_create_clone',
+    'tc_delete_clone', 'tc_distance_to', 'tc_key_pressed', 'tc_timer',
+    'tc_reset_timer', 'tc_variable_set', 'tc_variable_change',
+    'tc_variable_show', 'tc_variable_hide', 'math_modulo', 'math_round',
+    'text_join', 'procedures_defnoreturn', 'procedures_callnoreturn',
+    'procedures_defreturn', 'procedures_callreturn',
     'tc_on_start', 'tc_end_game', 'tc_start_game', 'tc_when_key', 'tc_move',
     'tc_if_touch', 'tc_touching', 'tc_respawn', 'tc_projectile', 'tc_forever',
     'tc_repeat', 'tc_change_variable', 'tc_add_points', 'tc_show', 'tc_dialogue',
